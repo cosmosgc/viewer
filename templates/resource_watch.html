@@ -16,9 +16,9 @@
     .topbar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 18px; }
     .badge { background: #1262ff; color: #fff; padding: 4px 10px; border-radius: 999px; font-size: 12px; }
     .topbar-note { font-size: 12px; color: #64748b; }
-    .layout { display: grid; grid-template-columns: minmax(320px, 420px) minmax(0, 1fr); gap: 18px; align-items: start; }
+    .layout { display: grid; grid-template-columns: 1fr; gap: 18px; align-items: start; }
     .panel { background: #fff; border: 1px solid #d6deec; border-radius: 18px; box-shadow: 0 14px 36px rgba(15,23,42,.08); padding: 16px; }
-    .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+    .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
     .panel-head h3 { margin: 0; }
     .field { display: grid; gap: 6px; margin-bottom: 10px; }
     .field label { font-size: 12px; color: #64748b; }
@@ -29,13 +29,24 @@
     .status-line.ok { color: #0f9d58; }
     .status-line.warn { color: #b45309; }
     .status-line.error { color: #c62828; }
-    .watch-list { display: grid; gap: 10px; margin-top: 14px; max-height: 70vh; overflow: auto; padding-right: 4px; }
-    .watch-card { border: 1px solid #d6deec; border-radius: 16px; padding: 12px; display: grid; gap: 10px; background: linear-gradient(180deg, #fff 0%, #f8fbff 100%); }
+    .watch-toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; margin-bottom: 10px; }
+    .watch-toolbar .field { flex: 1 1 220px; margin-bottom: 0; }
+    .watch-toolbar .field.slim { flex: 0 1 200px; }
+    .watch-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; margin-top: 14px; max-height: 52vh; overflow: auto; padding: 4px 4px 8px; align-content: start; }
+    .watch-list.collapsed { display: none; }
+    .watch-card { border: 1px solid #d6deec; border-radius: 16px; padding: 12px; display: grid; gap: 10px; background: linear-gradient(180deg, #fff 0%, #f8fbff 100%); align-content: start; position: relative; }
     .watch-card.active { border-color: #9bbcff; box-shadow: 0 0 0 3px #dfeaff; }
+    .watch-card.sortable-ghost { opacity: 0.45; outline: 2px dashed #1262ff; outline-offset: 2px; background: #e8f1ff; }
+    .watch-card.sortable-drag { opacity: 0.95; box-shadow: 0 18px 44px rgba(15,23,42,.22); }
     .watch-card-top { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
     .watch-card-tags { font-size: 14px; font-weight: 700; line-height: 1.35; word-break: break-word; }
+    .watch-order-badge { flex: none; width: 30px; height: 30px; border-radius: 999px; display: grid; place-items: center; font-size: 12px; font-weight: 800; background: #111827; color: #fff; }
     .watch-card-meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; color: #64748b; }
     .watch-card-actions, .modal-footer, .config-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .watch-card-actions .grow { flex: 1 1 auto; }
+    .drag-handle { cursor: grab; user-select: none; touch-action: none; background: #eef4ff; border: 1px dashed #9bbcff; color: #17336b; }
+    .drag-handle:active { cursor: grabbing; }
+    .move-btns { display: flex; gap: 6px; }
     .small-btn, .pill-btn { padding: 7px 10px; border-radius: 999px; font-size: 12px; }
     .watch-card-actions .danger-btn { margin-left: auto; }
     .feed-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 12px 0 10px; }
@@ -56,6 +67,7 @@
     @media (max-width: 640px) {
       .watch-card-actions .danger-btn { margin-left: 0; }
       .config-modal { padding: 16px; }
+      .watch-list { grid-template-columns: 1fr; max-height: 60vh; }
     }
   </style>
 </head>
@@ -74,32 +86,46 @@
       <section class="panel">
         <div class="panel-head">
           <h3>Watch List</h3>
-          <span class="topbar-note">Compact cards, full config in modal</span>
+          <span class="topbar-note">Drag cards (or use ◀ ▶) to reorder — order auto-saves</span>
+          <button id="toggleWatchListBtn" type="button" class="small-btn ghost-btn">Collapse</button>
         </div>
-        <div class="inline-form">
-          <div class="field"><label for="newWatchTags">Tags</label><input id="newWatchTags" type="text" placeholder="artist_name rating:s"></div>
-          <div class="field"><label for="newWatchTimestamp">Start timestamp</label><input id="newWatchTimestamp" type="datetime-local"></div>
-          <button id="addWatchBtn" type="button">Add Watch</button>
+        <div class="watch-toolbar">
+          <div class="field"><label for="watchSearch">Filter watches</label><input id="watchSearch" type="text" placeholder="Filter by tags..."></div>
+          <div class="field slim"><label for="newWatchTags">Tags</label><input id="newWatchTags" type="text" placeholder="artist_name rating:s"></div>
+          <div class="field slim"><label for="newWatchTimestamp">Start timestamp</label><input id="newWatchTimestamp" type="datetime-local"></div>
+          <div><button id="addWatchBtn" type="button">Add Watch</button></div>
         </div>
         <div id="watchStatus" class="status-line"></div>
         <div id="watchList" class="watch-list">
           {% for watch in watches %}
             <article class="watch-card" data-watch-id="{{ watch.id }}" data-watch-tags="{{ watch.tags }}" data-watch-last-seen="{{ watch.last_seen_at }}">
               <div class="watch-card-top">
+                <span class="watch-order-badge js-watch-order">{{ loop.index }}</span>
                 <div class="watch-card-tags">{{ watch.tags }}</div>
                 <span class="rpv-state-pill rpv-neutral">Watch</span>
               </div>
               <div class="watch-card-meta">
                 <span>Stored: <span class="js-watch-stored">{{ watch.last_seen_at }}</span></span>
+                <a class="js-watch-e621" href="https://e621.net/posts?tags={{ watch.tags | urlencode }}" target="_blank" rel="noopener">e621 ↗</a>
               </div>
               <div class="watch-card-actions">
                 <button type="button" class="small-btn js-load-watch">Load Missed</button>
+                <button type="button" class="small-btn ghost-btn js-seen-now" title="Set last-seen to now">Seen now</button>
                 <button type="button" class="small-btn ghost-btn js-config-watch">Configure</button>
+              </div>
+              <div class="watch-card-actions">
+                <span class="move-btns">
+                  <button type="button" class="small-btn ghost-btn js-move-left" title="Move earlier">◀</button>
+                  <button type="button" class="small-btn ghost-btn js-move-right" title="Move later">▶</button>
+                  <button type="button" class="small-btn ghost-btn drag-handle js-drag-handle" title="Drag to reorder">⠿ drag</button>
+                </span>
+                <span class="grow"></span>
                 <button type="button" class="small-btn danger-btn js-delete-watch">Delete</button>
               </div>
             </article>
           {% endfor %}
         </div>
+        <div id="watchEmptyState" class="topbar-note" style="display:none; margin-top:8px;">No watches match this filter.</div>
       </section>
       <section class="panel">
         <h3 style="margin:0 0 6px;">Missed Posts</h3>
@@ -194,12 +220,14 @@
     </div>
   </div>
   {{ remote_post_modal(prefix='watch') }}
+  <script src="{{ url_for('static', filename='Sortable.min.js') }}"></script>
   <script src="{{ url_for('static', filename='remote_post_viewer.js') }}"></script>
   <script>
     (() => {
       const addUrl = {{ url_for('watch_add_route') | tojson }};
       const updateUrl = {{ url_for('watch_update_route') | tojson }};
       const deleteUrl = {{ url_for('watch_delete_route') | tojson }};
+      const reorderUrl = {{ url_for('watch_reorder_route') | tojson }};
       const feedUrl = {{ url_for('watch_feed_route') | tojson }};
       const importUrl = {{ url_for('lookup_import_route') | tojson }};
       const SETTINGS_COOKIE = "resource_watch_prefs";
@@ -208,6 +236,9 @@
         density: "default", showTags: true, importedOnly: false, unimportedOnly: false,
       };
       const watchList = document.getElementById("watchList");
+      const watchSearch = document.getElementById("watchSearch");
+      const watchEmptyState = document.getElementById("watchEmptyState");
+      const toggleWatchListBtn = document.getElementById("toggleWatchListBtn");
       const newWatchTags = document.getElementById("newWatchTags");
       const newWatchTimestamp = document.getElementById("newWatchTimestamp");
       const addWatchBtn = document.getElementById("addWatchBtn");
@@ -326,15 +357,59 @@
         card.dataset.watchLastSeen = watch.last_seen_at || "";
         card.querySelector(".watch-card-tags").textContent = watch.tags || "";
         card.querySelector(".js-watch-stored").textContent = watch.last_seen_at || "";
+        const e621 = card.querySelector(".js-watch-e621");
+        if (e621) e621.href = "https://e621.net/posts?tags=" + encodeURIComponent(watch.tags || "");
       };
+      const watchCardTemplate = (watch) => `<div class="watch-card-top"><span class="watch-order-badge js-watch-order"></span><div class="watch-card-tags">${escapeHtml(watch.tags || "")}</div><span class="rpv-state-pill rpv-neutral">Watch</span></div><div class="watch-card-meta"><span>Stored: <span class="js-watch-stored">${escapeHtml(watch.last_seen_at || "")}</span></span><a class="js-watch-e621" href="https://e621.net/posts?tags=${encodeURIComponent(watch.tags || "")}" target="_blank" rel="noopener">e621 ↗</a></div><div class="watch-card-actions"><button type="button" class="small-btn js-load-watch">Load Missed</button><button type="button" class="small-btn ghost-btn js-seen-now" title="Set last-seen to now">Seen now</button><button type="button" class="small-btn ghost-btn js-config-watch">Configure</button></div><div class="watch-card-actions"><span class="move-btns"><button type="button" class="small-btn ghost-btn js-move-left" title="Move earlier">◀</button><button type="button" class="small-btn ghost-btn js-move-right" title="Move later">▶</button><button type="button" class="small-btn ghost-btn drag-handle js-drag-handle" title="Drag to reorder">⠿ drag</button></span><span class="grow"></span><button type="button" class="small-btn danger-btn js-delete-watch">Delete</button></div>`;
       const createWatchCard = (watch) => {
         const card = document.createElement("article");
         card.className = "watch-card";
         card.dataset.watchId = watch.id;
         card.dataset.watchTags = watch.tags || "";
         card.dataset.watchLastSeen = watch.last_seen_at || "";
-        card.innerHTML = `<div class="watch-card-top"><div class="watch-card-tags">${escapeHtml(watch.tags || "")}</div><span class="rpv-state-pill rpv-neutral">Watch</span></div><div class="watch-card-meta"><span>Stored: <span class="js-watch-stored">${escapeHtml(watch.last_seen_at || "")}</span></span></div><div class="watch-card-actions"><button type="button" class="small-btn js-load-watch">Load Missed</button><button type="button" class="small-btn ghost-btn js-config-watch">Configure</button><button type="button" class="small-btn danger-btn js-delete-watch">Delete</button></div>`;
+        card.innerHTML = watchCardTemplate(watch);
         return card;
+      };
+      const refreshOrderBadges = () => {
+        Array.from(watchList.querySelectorAll(".watch-card")).forEach((card, idx) => {
+          const badge = card.querySelector(".js-watch-order");
+          if (badge) badge.textContent = String(idx + 1);
+        });
+      };
+      let reorderTimer = null;
+      const persistWatchOrder = async () => {
+        const order = Array.from(watchList.querySelectorAll(".watch-card")).map((c) => c.dataset.watchId).filter(Boolean);
+        if (!order.length) return;
+        try {
+          const response = await fetch(reorderUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ order }) });
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok || !payload.ok) { setStatus(watchStatus, payload.message || "Order save failed", "error"); return; }
+          setStatus(watchStatus, `Order saved (${order.length} watches)`, "ok");
+        } catch (_) { setStatus(watchStatus, "Order save failed", "error"); }
+      };
+      const schedulePersistOrder = () => {
+        clearTimeout(reorderTimer);
+        reorderTimer = setTimeout(persistWatchOrder, 450);
+      };
+      const moveWatchCard = (card, delta) => {
+        let sibling = delta < 0 ? card.previousElementSibling : card.nextElementSibling;
+        while (sibling && sibling.style.display === "none") sibling = delta < 0 ? sibling.previousElementSibling : sibling.nextElementSibling;
+        if (!sibling) return;
+        if (delta < 0) watchList.insertBefore(card, sibling);
+        else watchList.insertBefore(sibling, card);
+        refreshOrderBadges();
+        schedulePersistOrder();
+      };
+      const applyWatchFilter = () => {
+        const q = (watchSearch.value || "").trim().toLowerCase();
+        let visible = 0;
+        watchList.querySelectorAll(".watch-card").forEach((card) => {
+          const hay = `${card.dataset.watchTags || ""} ${card.dataset.watchLastSeen || ""}`.toLowerCase();
+          const show = !q || hay.includes(q);
+          card.style.display = show ? "" : "none";
+          if (show) visible += 1;
+        });
+        watchEmptyState.style.display = visible ? "none" : "";
       };
 
       const getVisiblePosts = () => viewer.posts.filter((post) => {
@@ -385,7 +460,9 @@
           const response = await fetch(addUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tags, last_seen_at: lastSeen }) });
           const payload = await response.json().catch(() => ({}));
           if (!response.ok || !payload.ok) { setStatus(watchStatus, payload.message || "Add failed", "error"); return; }
-          watchList.prepend(createWatchCard(payload.watch));
+          watchList.append(createWatchCard(payload.watch));
+          refreshOrderBadges();
+          applyWatchFilter();
           setStatus(watchStatus, payload.message || "Watch added", "ok");
           newWatchTags.value = "";
           newWatchTimestamp.value = isoToLocalInput(new Date().toISOString());
@@ -425,6 +502,8 @@
           }
           card.remove();
           applyActiveWatch();
+          refreshOrderBadges();
+          applyWatchFilter();
           setStatus(watchStatus, payload.message || "Watch deleted", "ok");
         } catch (_) { setStatus(watchStatus, "Delete failed", "error"); }
       };
@@ -478,13 +557,53 @@
       };
 
       addWatchBtn.addEventListener("click", addWatch);
-      watchList.addEventListener("click", (event) => {
+      newWatchTags.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); addWatch(); } });
+      watchSearch.addEventListener("input", applyWatchFilter);
+      toggleWatchListBtn.addEventListener("click", () => {
+        const collapsed = watchList.classList.toggle("collapsed");
+        toggleWatchListBtn.textContent = collapsed ? "Expand" : "Collapse";
+      });
+      watchList.addEventListener("click", async (event) => {
         const card = event.target.closest(".watch-card");
         if (!card) return;
         if (event.target.closest(".js-load-watch")) { loadWatchFeed(card); return; }
         if (event.target.closest(".js-config-watch")) { openWatchConfig(card); return; }
-        if (event.target.closest(".js-delete-watch")) { deleteWatch(card); }
+        if (event.target.closest(".js-delete-watch")) { if (confirm(`Delete watch "${card.dataset.watchTags}"?`)) deleteWatch(card); return; }
+        if (event.target.closest(".js-move-left")) { moveWatchCard(card, -1); return; }
+        if (event.target.closest(".js-move-right")) { moveWatchCard(card, 1); return; }
+        if (event.target.closest(".js-seen-now")) {
+          const ok = await saveWatch(card, card.dataset.watchTags || "", new Date().toISOString());
+          if (ok && card.dataset.watchId === activeWatchId) loadWatchFeed(card, 1);
+          return;
+        }
       });
+      watchList.addEventListener("dblclick", (event) => {
+        if (event.target.closest("button") || event.target.closest("a") || event.target.closest("input")) return;
+        const card = event.target.closest(".watch-card");
+        if (card) loadWatchFeed(card);
+      });
+      // Drag-to-reorder via SortableJS (touch + grid friendly).
+      // Handle-only dragging keeps text selectable; ◀ ▶ buttons remain as fallback.
+      if (window.Sortable) {
+        window.Sortable.create(watchList, {
+          animation: 160,
+          easing: "cubic-bezier(0.22, 0.61, 0.36, 1)",
+          handle: ".js-drag-handle",
+          draggable: ".watch-card",
+          ghostClass: "sortable-ghost",
+          dragClass: "sortable-drag",
+          scrollSensitivity: 80,
+          scrollSpeed: 8,
+          delay: 0,
+          delayOnTouchOnly: true,
+          touchStartThreshold: 4,
+          onEnd: () => { refreshOrderBadges(); schedulePersistOrder(); },
+        });
+      } else {
+        setStatus(watchStatus, "Drag-reorder library missing — use ◀ ▶ buttons", "warn");
+      }
+      refreshOrderBadges();
+      applyWatchFilter();
       const reloadActiveFeed = () => {
         if (!activeWatchId) return;
         const card = document.querySelector(`.watch-card[data-watch-id="${CSS.escape(activeWatchId)}"]`);

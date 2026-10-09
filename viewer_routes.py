@@ -280,6 +280,34 @@ def register_routes(flask_app):
         save_watches(kept)
         return jsonify({"ok": True, "message": "Watch deleted", "id": watch_id}), 200
 
+    @flask_app.post("/watch/reorder")
+    def watch_reorder_route():
+        data = request.get_json(silent=True) or {}
+        order = data.get("order")
+        if not isinstance(order, list) or not order:
+            return jsonify({"ok": False, "message": "Missing order list"}), 400
+        order_ids = [str(x).strip() for x in order if str(x).strip()]
+        if not order_ids:
+            return jsonify({"ok": False, "message": "Missing order list"}), 400
+        watches = load_watches()
+        by_id = {w["id"]: w for w in watches}
+        unknown = [wid for wid in order_ids if wid not in by_id]
+        if unknown:
+            return jsonify({"ok": False, "message": f"Unknown watch ids: {', '.join(unknown[:5])}"}), 400
+        seen = set()
+        reordered = []
+        for wid in order_ids:
+            if wid in seen:
+                continue
+            seen.add(wid)
+            reordered.append(by_id[wid])
+        # Append any watches not mentioned (shouldn't happen, but keep them).
+        for watch in watches:
+            if watch["id"] not in seen:
+                reordered.append(watch)
+        save_watches(reordered)
+        return jsonify({"ok": True, "message": "Watch order saved", "order": [w["id"] for w in reordered]}), 200
+
     @flask_app.post("/watch/feed")
     def watch_feed_route():
         data = request.get_json(silent=True) or {}
