@@ -94,6 +94,10 @@
 
       const metrics = [
         tag("post", summaryData.post_id, "meta-tag-name"),
+        tag("platform", summaryData.platform, "meta-tag-kind"),
+        renderMetricTag("match", summaryData.match, "match_score"),
+        renderMetricTag("distance", summaryData.distance, "match_score"),
+        tag("matches", summaryData.match_count, "meta-tag-kind"),
         renderMetricTag("match", summaryData.match_score, "match_score"),
         tag("score", summaryData.score, "meta-tag-kind"),
         renderMetricTag("up", summaryData.up_score, "up_score"),
@@ -136,6 +140,22 @@
           return '<div class="reverse-group"><div class="reverse-label">' + escapeHtml(group.label) + '</div><div class="reverse-tags">' + (pills || '<span class="reverse-empty">No tags</span>') + "</div></div>";
         }).join("");
         sections.push('<div class="reverse-section"><div class="reverse-label">Tags</div>' + groupsHtml + "</div>");
+      }
+
+      const matches = Array.isArray(summaryData.matches) ? summaryData.matches : [];
+      if (matches.length) {
+        const matchLinks = matches.map((match) => {
+          if (!match || !match.url) return "";
+          const label = [match.platform, match.match, match.authors && match.authors.map((author) => author.name).filter(Boolean).join(", ")]
+            .filter(Boolean)
+            .join(" · ");
+          return '<div class="reverse-match">' + renderLink(label || "Open match", match.url) + "</div>";
+        }).filter(Boolean).join("");
+        if (matchLinks) {
+          sections.push('<div class="reverse-section"><div class="reverse-label">Fluffle matches</div>' + matchLinks + "</div>");
+        }
+      } else if (summaryData.match_count === 0) {
+        sections.push('<div class="reverse-section"><div class="reverse-label">Fluffle</div><div class="reverse-empty">No matches found.</div></div>');
       }
 
       if (!sections.length) {
@@ -209,7 +229,7 @@
         }
         item.reverseSearch = payload;
         if (currentItem === item) {
-          setState(item, payload.cached ? "Loaded from SQLite cache" : "Updated from e621", payload, false);
+          setState(item, payload.cached ? "Loaded from SQLite cache" : "Updated from Fluffle", payload, false);
         }
         return payload;
       } catch (err) {

@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Security</title>
+  <style>
+    body { margin: 0; font-family: Segoe UI, Arial, sans-serif; background: #eef3fb; color: #172033; }
+    a { color: #1262ff; text-decoration: none; }
+    input, button, select { border-radius: 10px; border: 1px solid #c9d3e5; padding: 10px 12px; font: inherit; }
+    button { background: #111827; color: #fff; border: none; cursor: pointer; }
+    button:disabled { cursor: wait; opacity: 0.7; }
+    .wrap { max-width: 1480px; margin: 0 auto; padding: 20px; }
+    .topbar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 18px; }
+    .badge { background: #1262ff; color: #fff; padding: 4px 10px; border-radius: 999px; font-size: 12px; }
+    .badge.red { background: #c62828; }
+    .badge.green { background: #0f9d58; }
+    .topbar-note { font-size: 12px; color: #64748b; }
+    .layout { display: grid; grid-template-columns: 1fr; gap: 18px; align-items: start; }
+    .panel { background: #fff; border: 1px solid #d6deec; border-radius: 18px; box-shadow: 0 14px 36px rgba(15,23,42,.08); padding: 16px; }
+    .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+    .panel-head h3 { margin: 0; }
+    .field { display: grid; gap: 6px; margin-bottom: 10px; }
+    .field label { font-size: 12px; color: #64748b; }
+    .ghost-btn, .secondary-btn { background: #eef4ff; color: #17336b; border: 1px solid #cfe0ff; }
+    .danger-btn { background: #fff2f2; color: #9f1c1c; border: 1px solid #f5c8c8; }
+    .ok-btn { background: #e9f7ee; color: #0d6b3c; border: 1px solid #bfe6cd; }
+    .status-line { min-height: 20px; margin: 10px 0; font-size: 13px; color: #64748b; }
+    .status-line.ok { color: #0f9d58; }
+    .status-line.error { color: #c62828; }
+    .add-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; margin-bottom: 10px; }
+    .add-row .field { flex: 1 1 200px; margin-bottom: 0; }
+    .add-row .field.wide { flex: 2 1 280px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e6ecf5; vertical-align: top; }
+    th { font-size: 12px; color: #64748b; font-weight: 600; }
+    td.mono, .mono { font-family: Consolas, monospace; word-break: break-all; }
+    td.ts, .ts { white-space: nowrap; font-variant-numeric: tabular-nums; color: #334155; }
+    .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .small-btn { padding: 6px 10px; border-radius: 999px; font-size: 12px; }
+    .filter-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+    .filter-row input, .filter-row select { flex: 1 1 200px; }
+    .scroll-table { max-height: 42vh; overflow: auto; border: 1px solid #e6ecf5; border-radius: 12px; }
+    .empty-note { padding: 14px; font-size: 13px; color: #64748b; }
+    .pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .pill.new { background: #e8f1ff; color: #17336b; }
+    .pill.block { background: #fde8e8; color: #9f1c1c; }
+    .pill.req { background: #eef4ff; color: #17336b; }
+    .pill.deny { background: #fff4e5; color: #8a4b00; }
+    .access-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+    .access-item { background: #f8fbff; border: 1px solid #e6ecf5; border-radius: 12px; padding: 10px 12px; }
+    .access-item .label { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: #64748b; }
+    .access-item .value { margin-top: 4px; font-size: 13px; font-weight: 600; }
+    .access-item .value.good { color: #0d6b3c; }
+    .access-item .value.bad { color: #9f1c1c; }
+    @media (max-width: 640px) { table { font-size: 12px; } th, td { padding: 6px; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <h2 style="margin:0;">Security</h2>
+      <span class="badge red">{{ auto_blocks|length }} auto-blocked</span>
+      <span class="badge">{{ manual_ips|length }} manual</span>
+      <span class="badge green">{{ whitelist_ips|length }} whitelisted</span>
+      <a href="{{ url_for('index') }}">Gallery</a>
+      <a href="{{ url_for('lookup_view') }}">Lookup</a>
+      <a href="{{ url_for('watch_view') }}">Watch</a>
+      <a href="{{ url_for('stats_view') }}">Stats</a>
+      <a href="{{ url_for('pinned') }}">Pinned</a>
+      <span class="topbar-note">Auto-block: {{ auto_cfg.not_found_threshold }}x 404 in {{ auto_cfg.not_found_window_s }}s · whitelist always wins · all other IPs get 403</span>
+    </div>
+    <div id="pageStatus" class="status-line"></div>
+    <div class="layout">
+
+      <section class="panel">
+        <div class="panel-head">
+          <h3>Access control</h3>
+          <span class="topbar-note">Every non-whitelisted IP gets an instant 403</span>
+        </div>
+        <div class="access-grid">
+          <div class="access-item">
+            <div class="label">Policy</div>
+            <div class="value good">Default deny — instant block</div>
+          </div>
+          <div class="access-item">
+            <div class="label">Your IP</div>
+            <div class="value mono">{{ access_client_ip() or 'unknown' }}</div>
+          </div>
+          <div class="access-item">
+            <div class="label">Your access</div>
+            <div class="value {{ 'good' if access_ip_whitelisted() or access_is_loopback() else 'bad' }}">
+              {% if access_ip_whitelisted() %}Whitelisted
+              {% elif access_is_loopback() %}Localhost (host machine)
+              {% else %}Blocked{% endif %}
+            </div>
+          </div>
+        </div>
+        <div class="row-actions" style="margin-top:12px;">
+          <span class="topbar-note">Add IPs to the whitelist below to grant access. There is no login page.</span>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h3>Whitelist</h3>
+          <span class="topbar-note">Never blocked, never 404-counted</span>
+        </div>
+        <div class="add-row">
+          <div class="field"><label for="wlIp">IP address</label><input id="wlIp" type="text" placeholder="203.0.113.9"></div>
+          <div class="field"><label for="wlCidr">CIDR range</label><input id="wlCidr" type="text" placeholder="203.0.113.0/24"></div>
+          <div><button id="wlAddBtn" type="button">Add to whitelist</button></div>
+        </div>
+        <div class="scroll-table"><table>
+          <thead><tr><th>IP / Range</th><th>Type</th><th>Actions</th></tr></thead>
+          <tbody id="wlBody">
+            {% for ip in whitelist_ips %}
+            <tr data-kind="ip" data-value="{{ ip }}">
+              <td class="mono">{{ ip }}</td><td>IP</td>
+              <td><div class="row-actions"><button type="button" class="small-btn danger-btn js-wl-del" data-ip="{{ ip }}">Remove</button></div></td>
+            </tr>
+            {% endfor %}
+            {% for cidr in whitelist_cidrs %}
+            <tr data-kind="cidr" data-value="{{ cidr }}">
+              <td class="mono">{{ cidr }}</td><td>CIDR</td>
+              <td><div class="row-actions"><button type="button" class="small-btn danger-btn js-wl-del" data-cidr="{{ cidr }}">Remove</button></div></td>
+            </tr>
+            {% endfor %}
+            {% if not whitelist_ips and not whitelist_cidrs %}
+            <tr><td colspan="3"><div class="empty-note">Whitelist is empty.</div></td></tr>
+            {% endif %}
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h3>Manual blocklist</h3>
+          <span class="topbar-note">Stored in blocked_ips.json</span>
+        </div>
+        <div class="add-row">
+          <div class="field"><label for="blkIp">IP address</label><input id="blkIp" type="text" placeholder="198.51.100.7"></div>
+          <div class="field wide"><label for="blkReason">Reason</label><input id="blkReason" type="text" placeholder="Credential scanning"></div>
+          <div><button id="blkAddBtn" type="button">Block IP</button></div>
+        </div>
+        <div class="scroll-table"><table>
+          <thead><tr><th>IP</th><th>Reason</th><th>Added</th><th>Actions</th></tr></thead>
+          <tbody>
+            {% for entry in manual_ips %}
+            <tr>
+              <td class="mono">{{ entry.ip }}</td><td>{{ entry.reason }}</td><td class="ts" title="{{ entry.added }}">{{ entry.added|fmt_ts }}</td>
+              <td><div class="row-actions"><button type="button" class="small-btn ghost-btn js-blk-del" data-ip="{{ entry.ip }}">Unblock</button></div></td>
+            </tr>
+            {% endfor %}
+            {% if not manual_ips %}
+            <tr><td colspan="4"><div class="empty-note">Manual blocklist is empty.</div></td></tr>
+            {% endif %}
+          </tbody>
+        </table></div>
+        {% if manual_cidrs %}
+        <div class="topbar-note" style="margin-top:8px;">Blocked ranges: {% for c in manual_cidrs %}<span class="mono">{{ c.cidr }}</span>{% if c.reason %} ({{ c.reason }}){% endif %}{% if not loop.last %}, {% endif %}{% endfor %} — edit blocked_ips.json to change ranges.</div>
+        {% endif %}
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h3>Auto-blocked IPs</h3>
+          <span class="topbar-note">Newest first · unblocking also clears 404 counters</span>
+        </div>
+        <div class="filter-row"><input id="autoFilter" type="text" placeholder="Filter by IP, reason, or path..."></div>
+        <div class="scroll-table"><table>
+          <thead><tr><th>IP</th><th>Reason</th><th>Hits</th><th>Last seen</th><th>Paths</th><th>Actions</th></tr></thead>
+          <tbody id="autoBody">
+            {% for b in auto_blocks %}
+            <tr data-hay="{{ (b.ip ~ ' ' ~ (b.last_reason or b.reason or '') ~ ' ' ~ ((b.paths or [])|join(' ')))|lower }}">
+              <td class="mono">{{ b.ip }}</td>
+              <td>{{ b.last_reason or b.reason }}</td>
+              <td>{{ b.hits }}</td>
+              <td class="ts" title="{{ b.last_seen }}">{{ b.last_seen|fmt_ts }}</td>
+              <td class="mono">{{ (b.paths or [])|join(', ') }}</td>
+              <td><div class="row-actions">
+                <button type="button" class="small-btn ghost-btn js-auto-unblock" data-ip="{{ b.ip }}">Unblock</button>
+                <button type="button" class="small-btn ok-btn js-auto-whitelist" data-ip="{{ b.ip }}">Whitelist</button>
+                <a class="small-btn ghost-btn" href="https://www.whois.com/whois/{{ b.ip }}" target="_blank" rel="noopener" title="Look up {{ b.ip }} on whois.com">Whois ↗</a>
+              </div></td>
+            </tr>
+            {% endfor %}
+            {% if not auto_blocks %}
+            <tr><td colspan="6"><div class="empty-note">No auto-blocked IPs. Quiet out there.</div></td></tr>
+            {% endif %}
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h3>Unknown IPs</h3>
+          <span class="topbar-note">{{ known_ips|length }} pending review (blocked/whitelisted hidden, private LAN excluded)</span>
+        </div>
+        <div class="filter-row"><input id="knownFilter" type="text" placeholder="Filter by IP, path, or user-agent..."></div>
+        <div class="scroll-table"><table>
+          <thead><tr><th>IP</th><th>Hits</th><th>First seen</th><th>Last seen</th><th>Last request</th><th>Detail</th><th>Actions</th></tr></thead>
+          <tbody id="knownBody">
+            {% for k in known_ips %}
+            <tr data-hay="{{ (k.ip ~ ' ' ~ (k.last_path or '') ~ ' ' ~ (k.last_user_agent or ''))|lower }}">
+              <td class="mono">{{ k.ip }}</td>
+              <td>{{ k.hits }}</td>
+              <td class="ts" title="{{ k.first_seen }}">{{ k.first_seen|fmt_ts }}</td>
+              <td class="ts" title="{{ k.last_seen }}">{{ k.last_seen|fmt_ts }}</td>
+              <td class="mono">{{ k.last_method }} {{ k.last_path }}</td>
+              <td class="mono" title="{{ k.last_user_agent }}">{{ k.last_user_agent }}</td>
+              <td><div class="row-actions">
+                <button type="button" class="small-btn ok-btn js-known-whitelist" data-ip="{{ k.ip }}">Whitelist</button>
+                <button type="button" class="small-btn danger-btn js-known-block" data-ip="{{ k.ip }}">Block</button>
+                <a class="small-btn ghost-btn" href="https://www.whois.com/whois/{{ k.ip }}" target="_blank" rel="noopener" title="Look up {{ k.ip }} on whois.com">Whois ↗</a>
+              </div></td>
+            </tr>
+            {% endfor %}
+            {% if not known_ips %}
+            <tr><td colspan="7"><div class="empty-note">No unknown visitors — everything seen is already blocked or whitelisted.</div></td></tr>
+            {% endif %}
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h3>Recent events</h3>
+          <div class="row-actions">
+            <select id="eventFilter">
+              <option value="">All events</option>
+              <option value="new-ip">new-ip</option>
+              <option value="request">request</option>
+              <option value="auto-block">auto-block</option>
+              <option value="denied">denied</option>
+            </select>
+            <button id="logRefreshBtn" type="button" class="small-btn ghost-btn">Refresh</button>
+          </div>
+        </div>
+        <div class="scroll-table"><table>
+          <thead><tr><th>Time</th><th>Event</th><th>IP</th><th>Request</th><th>Detail</th></tr></thead>
+          <tbody id="logBody">
+            {% for e in recent_events|reverse %}
+            <tr data-event="{{ e.event }}">
+              <td class="ts" title="{{ e.ts }}">{{ e.ts|fmt_ts }}</td>
+              <td><span class="pill {{ 'new' if e.event == 'new-ip' else ('block' if e.event in ['auto-block', 'auth-fail'] else ('deny' if e.event == 'denied' else 'req')) }}">{{ e.event }}</span></td>
+              <td class="mono">{{ e.ip }}</td>
+              <td class="mono">{{ e.method }} {{ e.path }}</td>
+              <td class="mono">{{ e.reason or e.user_agent or '' }}</td>
+            </tr>
+            {% endfor %}
+            {% if not recent_events %}
+            <tr><td colspan="5"><div class="empty-note">No events logged yet.</div></td></tr>
+            {% endif %}
+          </tbody>
+        </table></div>
+      </section>
+
+    </div>
+  </div>
+  <script>
+    (() => {
+      const status = document.getElementById("pageStatus");
+      const setStatus = (msg, tone = "") => { status.textContent = msg || ""; status.className = "status-line" + (tone ? " " + tone : ""); };
+      const post = async (url, body) => {
+        const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        const p = await r.json().catch(() => ({}));
+        if (!r.ok || !p.ok) throw new Error(p.message || `Request failed (${r.status})`);
+        return p;
+      };
+      const mutate = async (fn, okMsg) => {
+        setStatus("Working...");
+        try { const p = await fn(); setStatus(p.message || okMsg, "ok"); setTimeout(() => location.reload(), 600); }
+        catch (e) { setStatus(e.message, "error"); }
+      };
+      const filterTable = (inputId, bodyId) => {
+        const q = (document.getElementById(inputId).value || "").trim().toLowerCase();
+        document.querySelectorAll(`#${bodyId} tr[data-hay]`).forEach((tr) => {
+          tr.style.display = !q || (tr.dataset.hay || "").includes(q) ? "" : "none";
+        });
+      };
+      document.getElementById("wlAddBtn").addEventListener("click", () => {
+        const ip = document.getElementById("wlIp").value.trim();
+        const cidr = document.getElementById("wlCidr").value.trim();
+        if (!ip && !cidr) { setStatus("Provide an IP or CIDR", "error"); return; }
+        mutate(() => post("{{ url_for('security_whitelist_add') }}", { ip, cidr }), "Whitelisted");
+      });
+      document.getElementById("blkAddBtn").addEventListener("click", () => {
+        const ip = document.getElementById("blkIp").value.trim();
+        const reason = document.getElementById("blkReason").value.trim();
+        if (!ip) { setStatus("Provide an IP", "error"); return; }
+        mutate(() => post("{{ url_for('security_block_add') }}", { ip, reason }), "Blocked");
+      });
+      document.querySelectorAll(".js-wl-del").forEach((b) => b.addEventListener("click", () => {
+        mutate(() => post("{{ url_for('security_whitelist_remove') }}", { ip: b.dataset.ip || "", cidr: b.dataset.cidr || "" }), "Removed");
+      }));
+      document.querySelectorAll(".js-blk-del").forEach((b) => b.addEventListener("click", () => {
+        if (!confirm(`Unblock ${b.dataset.ip}?`)) return;
+        mutate(() => post("{{ url_for('security_block_remove') }}", { ip: b.dataset.ip }), "Unblocked");
+      }));
+      document.querySelectorAll(".js-auto-unblock").forEach((b) => b.addEventListener("click", () => {
+        mutate(() => post("{{ url_for('security_unblock') }}", { ip: b.dataset.ip }), "Unblocked");
+      }));
+      document.querySelectorAll(".js-auto-whitelist, .js-known-whitelist").forEach((b) => b.addEventListener("click", () => {
+        mutate(() => post("{{ url_for('security_whitelist_add') }}", { ip: b.dataset.ip }), "Whitelisted");
+      }));
+      document.querySelectorAll(".js-known-block").forEach((b) => b.addEventListener("click", () => {
+        const reason = prompt(`Block ${b.dataset.ip}? Reason:`, "Manually blocked from Security page") || "";
+        mutate(() => post("{{ url_for('security_block_add') }}", { ip: b.dataset.ip, reason }), "Blocked");
+      }));
+      document.getElementById("autoFilter").addEventListener("input", () => filterTable("autoFilter", "autoBody"));
+      document.getElementById("knownFilter").addEventListener("input", () => filterTable("knownFilter", "knownBody"));
+      const applyEventFilter = () => {
+        const v = document.getElementById("eventFilter").value;
+        document.querySelectorAll("#logBody tr[data-event]").forEach((tr) => {
+          tr.style.display = !v || tr.dataset.event === v ? "" : "none";
+        });
+      };
+      document.getElementById("eventFilter").addEventListener("change", applyEventFilter);
+      document.getElementById("logRefreshBtn").addEventListener("click", () => location.reload());
+    })();
+  </script>
+</body>
+</html>

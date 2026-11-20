@@ -27,7 +27,17 @@
     return value.toFixed(value >= 10 || idx === 0 ? 0 : 1) + " " + units[idx];
   };
 
-  const getPostFileExt = (post) => String((post && post.file && post.file.ext) || "").toLowerCase();
+  const getPostFileInfo = (post) => {
+    if (post && post.file && typeof post.file === "object") return post.file;
+    const files = post && post.files;
+    if (!files || typeof files !== "object") return {};
+    return { ...(files.meta || {}), ...(files.original || {}) , ext: (files.meta || {}).ext || "" };
+  };
+  const getPostFileExt = (post) => {
+    const file = getPostFileInfo(post);
+    const urlExt = String(file.url || "").split(/[?#]/, 1)[0].match(/\.([a-z0-9]+)$/i);
+    return String(file.ext || (urlExt && urlExt[1]) || "").toLowerCase();
+  };
 
   const classifyResourceType = (ext) => {
     if (!ext) return { kind: "file", label: "File" };
@@ -38,11 +48,16 @@
     return { kind: "file", label: ext.toUpperCase() };
   };
 
-  const postFileUrl = (post) => (post && post.file && post.file.url) || "";
+  const postFileUrl = (post) => {
+    const file = getPostFileInfo(post);
+    return file.url || (post && post.files && post.files.original && post.files.original.url) || "";
+  };
   const postPreviewUrl = (post) => {
     if (!post) return "";
-    if (post.preview && post.preview.url) return post.preview.url;
-    if (post.sample && post.sample.url) return post.sample.url;
+    const preview = (post.files && post.files.preview) || post.preview || {};
+    const sample = (post.files && post.files.sample) || post.sample || {};
+    if (preview.url || preview.webp || preview.jpg) return preview.url || preview.webp || preview.jpg;
+    if (sample.url || sample.webp || sample.jpg) return sample.url || sample.webp || sample.jpg;
     return "";
   };
   const postPageUrl = (post) => (post && post.id ? `https://e621.net/posts/${post.id}` : "");
@@ -66,7 +81,8 @@
   };
 
   const tagPillsMarkup = (post, { showTags = true, maxTags = 8 } = {}) => {
-    const tags = (((post && post.tags) || {}).general) || [];
+    const rawTags = (post && post.tags) || {};
+    const tags = Array.isArray(rawTags) ? rawTags : (rawTags.general || []);
     const sliced = Array.isArray(tags) ? tags.slice(0, maxTags) : [];
     if (!sliced.length) return "";
     return `<div class="rpv-tag-row${showTags ? "" : " rpv-hidden"}">${sliced.map((t) => `<span class="rpv-tag-pill">${escapeHtml(t)}</span>`).join("")}</div>`;
@@ -80,7 +96,8 @@
     const type = classifyResourceType(getPostFileExt(post));
     const imported = Boolean(post.library_state && post.library_state.imported);
     const importLabel = imported ? "Import Again" : "Import";
-    const generalTags = (((post.tags || {}).general) || []).slice(0, 8);
+    const rawTags = post.tags || [];
+    const generalTags = (Array.isArray(rawTags) ? rawTags : (rawTags.general || [])).slice(0, 8);
     return `<article class="rpv-result-card rpv-type-${type.kind}${imported ? " rpv-imported" : ""}" data-post-card-id="${escapeHtml(post.id)}">`
       + (previewUrl
         ? `<button type="button" class="rpv-preview-wrap" data-action="rpv-open" data-post-id="${escapeHtml(post.id)}"><img src="${escapeHtml(previewUrl)}" alt="${escapeHtml(post.id)}" loading="lazy"></button>`
@@ -88,7 +105,7 @@
       + `<div class="rpv-result-card-body">`
       + `<div class="rpv-result-card-title">Post #${escapeHtml(post.id)} <span class="rpv-type-pill">${escapeHtml(type.label)}</span> ${importedStateMarkup(post)}</div>`
       + `<div class="rpv-result-card-text">Created: ${escapeHtml(formatDate(post.created_at))}</div>`
-      + `<div class="rpv-result-card-text">Rating: ${escapeHtml(post.rating || "")} &middot; Score: ${escapeHtml(post.score && post.score.total)} &middot; Favs: ${escapeHtml(post.fav_count)}</div>`
+      + `<div class="rpv-result-card-text">Rating: ${escapeHtml(post.rating || "")} &middot; Score: ${escapeHtml((post.score || (post.stats || {}).score) && (post.score || post.stats.score).total)} &middot; Favs: ${escapeHtml(post.fav_count ?? (post.stats || {}).fav_count)}</div>`
       + importedDetailsMarkup(post)
       + `<div class="rpv-card-actions">`
       + `<button type="button" class="rpv-card-btn" data-action="rpv-open" data-post-id="${escapeHtml(post.id)}">Open</button>`
@@ -101,19 +118,20 @@
   };
 
   const renderModalMeta = (post) => {
-    const tags = (post && post.tags) || {};
+    const rawTags = (post && post.tags) || {};
+    const tags = Array.isArray(rawTags) ? { general: rawTags } : rawTags;
     const groups = ["artist", "copyright", "character", "species", "general", "meta", "lore"];
     const tagGroups = groups
       .filter((g) => Array.isArray(tags[g]) && tags[g].length)
       .map((g) => `<div class="rpv-modal-meta-group"><div class="rpv-modal-meta-label">${escapeHtml(g)}</div><div class="rpv-modal-tag-list">${tags[g].slice(0, g === "general" ? 24 : 10).map((t) => `<span class="rpv-modal-tag">${escapeHtml(t)}</span>`).join("")}</div></div>`)
       .join("");
     const state = (post && post.library_state) || {};
-    const file = (post && post.file) || {};
+    const file = getPostFileInfo(post);
     return `<div class="rpv-modal-meta-group"><div class="rpv-modal-meta-label">Post</div>`
       + `<div>Post #${escapeHtml(post.id)}${post.id ? ` &middot; <a href="https://e621.net/posts/${escapeHtml(post.id)}" target="_blank" rel="noreferrer">open</a>` : ""}</div>`
       + `<div>Created: ${escapeHtml(formatDate(post.created_at))}</div>`
       + `<div>Uploader: ${escapeHtml(post.uploader_name || post.uploader_id || "")}</div>`
-      + `<div>Rating: ${escapeHtml(post.rating || "")} &middot; Score: ${escapeHtml(post.score && post.score.total)} &middot; Favs: ${escapeHtml(post.fav_count)}</div>`
+      + `<div>Rating: ${escapeHtml(post.rating || "")} &middot; Score: ${escapeHtml((post.score || (post.stats || {}).score) && (post.score || post.stats.score).total)} &middot; Favs: ${escapeHtml(post.fav_count ?? (post.stats || {}).fav_count)}</div>`
       + `<div>File: ${escapeHtml(file.ext || "")} ${escapeHtml(file.width ? `${file.width}x${file.height}` : "")} ${escapeHtml(formatBytes(file.size))}</div>`
       + `<div>Type: ${escapeHtml(classifyResourceType(getPostFileExt(post)).label)}</div>`
       + `<div>Library: ${state.imported ? "Imported" : "Not imported yet"}</div>`

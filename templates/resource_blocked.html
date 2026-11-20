@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Access denied</title>
+  <style>
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      font-family: Segoe UI, Arial, sans-serif;
+      background: radial-gradient(1100px 560px at 25% -10%, #fde8e8 0%, #eef3fb 55%, #e8eef9 100%);
+      color: #172033;
+    }
+    .card {
+      width: min(440px, calc(100vw - 40px));
+      background: #fff; border: 1px solid #f0d4d4;
+      border-radius: 20px; box-shadow: 0 24px 60px rgba(15, 23, 42, .14);
+      padding: 30px 28px 26px;
+    }
+    .mark {
+      width: 42px; height: 42px; border-radius: 13px;
+      display: grid; place-items: center;
+      background: #fff2f2; border: 1px solid #f5c8c8; color: #c62828;
+      font-size: 20px; font-weight: 700;
+    }
+    h1 { font-size: 20px; margin: 16px 0 6px; }
+    p { margin: 0; font-size: 13px; color: #64748b; line-height: 1.6; }
+    .reason { margin-top: 14px; padding: 11px 13px; border-radius: 10px;
+      background: #fff7f7; border: 1px solid #f5d4d4; color: #9f1c1c; font-size: 13px; }
+    .meta { margin-top: 18px; padding-top: 14px; border-top: 1px solid #e6ecf5;
+      font-size: 12px; color: #94a3b8; }
+    .meta span { font-family: Consolas, monospace; color: #334155; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="mark">!</div>
+    <h1>Access denied</h1>
+    <p>This request was rejected by the server's security policy.</p>
+    <div class="reason">{{ reason }}</div>
+    <div class="meta">Client IP: <span>{{ ip or 'unknown' }}</span></div>
+  </div>
+</body>
+</html>

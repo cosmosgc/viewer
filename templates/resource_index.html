@@ -69,13 +69,15 @@
     .modal-btn { border: 1px solid #666; background: rgba(20, 20, 20, 0.7); color: #fff; border-radius: 7px; padding: 6px 10px; cursor: pointer; }
     .modal-body { min-height: 0; display: grid; grid-template-columns: minmax(300px, 360px) minmax(0, 1fr); gap: 12px; }
     .modal-shell.sidebar-collapsed .modal-body { grid-template-columns: 0 minmax(0, 1fr); }
-    .modal-sidebar { min-height: 0; overflow: auto; border-radius: 12px; border: 1px solid #253044; background: rgba(9, 14, 22, 0.95); padding: 12px; color: #e8eefc; }
+    .modal-sidebar { min-height: 0; min-width: 0; overflow-y: auto; overflow-x: auto; border-radius: 12px; border: 1px solid #253044; background: rgba(9, 14, 22, 0.95); padding: 12px; color: #e8eefc; }
     .modal-shell.sidebar-collapsed .modal-sidebar { overflow: hidden; padding: 0; border-width: 0; opacity: 0; }
     .modal-stage { display: grid; place-items: center; min-width: 0; min-height: 0; overflow: hidden; position: relative; touch-action: auto; user-select: none; -webkit-user-select: none; }
     .modal-image, .modal-video { min-width: 0; min-height: 0; max-width: 100%; max-height: 100%; border-radius: 10px; background: #111; }
     .modal-video { width: 100%; height: 100%; object-fit: contain; }
-    .modal-bottom { color: #ddd; font-size: 12px; display: grid; gap: 10px; }
-    .meta-tag-path .meta-tag-value { max-width: min(56vw, 760px); }
+    .modal-bottom { min-width: 0; max-width: 100%; color: #ddd; font-size: 12px; display: grid; gap: 10px; }
+    #modalMeta, #modalMeta .meta-tags { min-width: 0; max-width: 100%; }
+    .modal-sidebar .meta-tag-path { display: flex; width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
+    .modal-sidebar .meta-tag-path .meta-tag-value { flex: 1 1 0; min-width: 0; max-width: none; white-space: normal; overflow: visible; overflow-wrap: anywhere; word-break: break-word; text-overflow: clip; }
     .modal-hint { color: #b7b7b7; font-size: 11px; }
     .mobile-hint { display: none; }
     .modal-stage.swipe-active { cursor: grabbing; }
@@ -107,7 +109,7 @@
       .modal-sidebar { max-height: 34vh; }
       .modal-shell.sidebar-collapsed .modal-sidebar { max-height: 0; }
       .modal-stage { border-radius: 12px; background: rgba(9, 14, 22, 0.7); }
-      .meta-tag-path .meta-tag-value { max-width: 72vw; }
+      .modal-sidebar .meta-tag-path { width: 100%; }
       .mobile-hint { display: inline; }
     }
     @media (max-width: 640px) {
@@ -130,6 +132,7 @@
     <a href="{{ url_for('stats_view') }}">Stats</a>
     <a href="{{ url_for('lookup_view') }}">Lookup</a>
     <a href="{{ url_for('watch_view') }}">Watch</a>
+    <a href="{{ url_for('security_view') }}">Security</a>
     <a href="{{ url_for('upload_resources') }}">Upload</a>
     <a href="{{ url_for('ingest_resources') }}">Ingest Folder ({{ inbox_count }})</a>
     <span style="font-size:12px;color:#666;">Result dir: {{ result_dir }}</span>
@@ -348,6 +351,8 @@
           data-index="{{ loop.index0 }}"
           data-name="{{ item.name }}"
           data-path="{{ item.rel_path }}"
+          data-abs-path="{{ item.abs_path }}"
+          data-pinned="{{ 1 if item.is_pinned else 0 }}"
           data-date="{{ item.display_dt }}"
           data-size="{{ item.size_bytes }}"
           data-kind="{{ item.kind }}"
@@ -414,7 +419,7 @@
       <div class="modal-top">
         <div>
           <div id="modalCounter"></div>
-          <div class="modal-hint"><span class="mobile-hint">Swipe left/right, tap outside to close. </span>Keys: A/D or ←/→ next-prev, F fullscreen, Space play/pause, M mute, Delete remove</div>
+          <div class="modal-hint"><span class="mobile-hint">Swipe left/right, tap outside to close. </span>Keys: A/D or ←/→ next-prev, F fullscreen, Space play/pause, M mute, P pin, Delete remove</div>
         </div>
         <div class="modal-controls">
           <label class="modal-toggle" for="modalAutoplay">
@@ -422,6 +427,7 @@
             Autoplay
           </label>
           <button id="modalSidebarToggle" type="button" class="modal-btn">Sidebar</button>
+          <button id="modalPin" type="button" class="modal-btn">Pin</button>
           <button id="modalPrev" type="button" class="modal-btn">Previous</button>
           <button id="modalNext" type="button" class="modal-btn">Next</button>
           <button id="modalClose" type="button" class="modal-btn">Close</button>
@@ -627,6 +633,7 @@
       const nextBtn = document.getElementById("modalNext");
       const closeBtn = document.getElementById("modalClose");
       const sidebarToggleBtn = document.getElementById("modalSidebarToggle");
+      const pinBtn = document.getElementById("modalPin");
       const autoplayToggle = document.getElementById("modalAutoplay");
       const modalDeleted = document.getElementById("modalDeleted");
       const modalToast = document.getElementById("modalToast");
@@ -651,6 +658,8 @@
         src: el.dataset.src,
         name: el.dataset.name,
         path: el.dataset.path,
+        absPath: el.dataset.absPath || "",
+        pinned: el.dataset.pinned === "1",
         displayDt: el.dataset.date || "",
         sizeBytes: Number(el.dataset.size || 0),
         el,
@@ -678,6 +687,7 @@
         const item = items[current];
         modalCounter.textContent = (current + 1) + " / " + items.length;
         modalMeta.innerHTML = renderMeta(item);
+        updatePinBtn();
         if (item.deleted) {
           modalVideo.pause();
           modalVideo.removeAttribute("src");
@@ -833,6 +843,79 @@
         }, 1500);
       };
 
+      const updatePinBtn = () => {
+        if (!pinBtn) return;
+        if (!items.length) {
+          pinBtn.textContent = "Pin";
+          pinBtn.disabled = true;
+          return;
+        }
+        const item = items[current];
+        pinBtn.disabled = Boolean(item.deleted);
+        pinBtn.textContent = item.pinned ? "Unpin" : "Pin";
+      };
+
+      const syncCardPinButton = (item) => {
+        if (!item.el) return;
+        const card = item.el.closest(".card");
+        const cardBtn = card ? card.querySelector(".js-pin-form button") : null;
+        if (!cardBtn) return;
+        cardBtn.textContent = item.pinned ? "Unpin" : "Pin";
+        cardBtn.classList.toggle("pin", !item.pinned);
+        cardBtn.classList.toggle("unp", item.pinned);
+        item.el.dataset.pinned = item.pinned ? "1" : "0";
+      };
+
+      const updatePinnedCounts = (delta) => {
+        document.querySelectorAll(".js-pinned-count").forEach((el) => {
+          const cur = Number(String(el.textContent).replace(/[^\d]/g, "")) || 0;
+          el.textContent = String(Math.max(0, cur + delta));
+        });
+      };
+
+      const togglePinCurrent = async () => {
+        if (!items.length) return;
+        const item = items[current];
+        if (item.deleted) {
+          showToast("Already deleted");
+          return;
+        }
+        if (!item.absPath) {
+          showToast("Pin failed: missing path");
+          return;
+        }
+        pinBtn.disabled = true;
+        try {
+          const res = await fetch("{{ url_for('pin_toggle') }}", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Accept": "application/json",
+              "X-Requested-With": "XMLHttpRequest",
+            },
+            body: JSON.stringify({ abs_path: item.absPath }),
+          });
+          const payload = await res.json().catch(() => ({}));
+          if (!res.ok || !payload.ok) {
+            showToast(payload.message || "Pin failed");
+            return;
+          }
+          const pinned = Boolean(payload.pinned);
+          updatePinnedCounts(pinned === item.pinned ? 0 : (pinned ? 1 : -1));
+          item.pinned = pinned;
+          syncCardPinButton(item);
+          updatePinBtn();
+          window.dispatchEvent(new CustomEvent("resource-pin-changed", {
+            detail: { absPath: item.absPath, pinned },
+          }));
+          showToast(payload.message || (pinned ? "Pinned" : "Unpinned"));
+        } catch (_) {
+          showToast("Pin failed");
+        } finally {
+          updatePinBtn();
+        }
+      };
+
       const deleteCurrent = async () => {
         if (!items.length) return;
         const item = items[current];
@@ -967,6 +1050,7 @@
       prevBtn.addEventListener("click", prev);
       nextBtn.addEventListener("click", next);
       closeBtn.addEventListener("click", closeModal);
+      pinBtn.addEventListener("click", togglePinCurrent);
       sidebarToggleBtn.addEventListener("click", () => {
         sidebarOpen = !sidebarOpen;
         applySidebarState();
@@ -988,6 +1072,15 @@
       modalStage.addEventListener("touchmove", handleTouchMove, { passive: false });
       modalStage.addEventListener("touchend", handleTouchEnd, { passive: true });
       modalStage.addEventListener("touchcancel", resetSwipeState, { passive: true });
+      window.addEventListener("resource-pin-changed", (event) => {
+        const detail = event.detail || {};
+        if (!detail.absPath) return;
+        const match = items.find((entry) => entry.absPath === detail.absPath);
+        if (!match) return;
+        match.pinned = Boolean(detail.pinned);
+        if (match.el) match.el.dataset.pinned = match.pinned ? "1" : "0";
+        if (open && items[current] === match) updatePinBtn();
+      });
 
       window.addEventListener("keydown", (event) => {
         const t = event.target;
@@ -1063,6 +1156,11 @@
         if (key === "delete") {
           event.preventDefault();
           deleteCurrent();
+          return;
+        }
+        if (key === "p") {
+          event.preventDefault();
+          togglePinCurrent();
         }
       });
     })();
@@ -1110,6 +1208,9 @@
           const pinned = Boolean(payload.pinned);
           toggleButton(button, pinned);
           updateCounts(pinned ? 1 : -1);
+          window.dispatchEvent(new CustomEvent("resource-pin-changed", {
+            detail: { absPath, pinned },
+          }));
         } finally {
           button?.removeAttribute("disabled");
         }

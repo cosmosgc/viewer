@@ -1,8 +1,16 @@
 import os
+import sys
 from pathlib import Path
 
 
 _LOADED_ENV_FILES = set()
+
+
+def _default_env_path():
+    """`.env` next to the frozen .exe, or next to this file in source runs."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / ".env"
+    return Path(__file__).resolve().parent / ".env"
 
 
 def _strip_wrapping_quotes(value):
@@ -12,7 +20,7 @@ def _strip_wrapping_quotes(value):
 
 
 def load_env_file(env_path=None, override=False):
-    path = Path(env_path) if env_path else Path(__file__).resolve().parent / ".env"
+    path = Path(env_path) if env_path else _default_env_path()
     path = path.resolve()
     cache_key = (str(path), override)
     if cache_key in _LOADED_ENV_FILES or not path.exists():

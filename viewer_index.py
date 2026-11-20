@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS index_meta (
 """
 
 _lock = threading.Lock()
+_sync_lock = threading.Lock()
 _sync_state = {"running": False, "last_error": "", "started_at": None}
 
 
@@ -190,15 +191,16 @@ def sync_full():
 
     from viewer_support import parse_dt_from_name
 
-    if _sync_state["running"]:
-        return {"ok": False, "message": "Sync already running"}
-    _sync_state["running"] = True
-    _sync_state["started_at"] = dt.datetime.now().isoformat(timespec="seconds")
-    _sync_state["last_error"] = ""
+    with _sync_lock:
+        if _sync_state["running"]:
+            return {"ok": False, "message": "Sync already running"}
+        _sync_state["running"] = True
+        _sync_state["started_at"] = dt.datetime.now().isoformat(timespec="seconds")
+        _sync_state["last_error"] = ""
     t0 = time.time()
-    ensure_schema()
-    result_dir, _ = _paths()
     try:
+        ensure_schema()
+        result_dir, _ = _paths()
         found = {}
         if result_dir.exists():
             for root, _, files in os.walk(result_dir):
@@ -294,7 +296,8 @@ def sync_full():
         _sync_state["last_error"] = str(exc)
         return {"ok": False, "message": str(exc)}
     finally:
-        _sync_state["running"] = False
+        with _sync_lock:
+            _sync_state["running"] = False
 
 
 def sync_in_background():

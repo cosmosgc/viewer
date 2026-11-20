@@ -1,6 +1,6 @@
 import datetime as dt
+import io
 import json
-import mimetypes
 import os
 import sqlite3
 import threading
@@ -12,6 +12,8 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.parse import urlparse
+
+from PIL import Image, ImageOps
 
 from env_loader import load_env_file
 
@@ -26,13 +28,17 @@ class ReverseSearchService:
         self.db_path = Path(db_path).resolve()
         self.config_path = Path(__file__).resolve().parent / "reverse_search_config.json"
         self.api_base_url = os.getenv("RESOURCE_E621_API_BASE_URL", "https://e621.net").rstrip("/")
-        self.iqdb_url = os.getenv("RESOURCE_E621_IQDB_URL", "https://e621.net/iqdb_queries.json")
         self.login = os.getenv("E621_LOGIN", "").strip()
         self.api_key = os.getenv("E621_API_KEY", "").strip()
         self.user_agent = os.getenv(
-            "RESOURCE_E621_USER_AGENT",
-            "CosmosGalleryManager/1.0 (by Codex integration)",
+            "RESOURCE_FLUFFLE_USER_AGENT",
+            "CosmosGalleryManager/1.0 (by CosmosGalleryManager)",
         ).strip()
+        self.fluffle_url = os.getenv(
+            "RESOURCE_FLUFFLE_API_URL",
+            "https://api.fluffle.xyz/exact-search-by-file",
+        ).strip()
+        self.fluffle_result_limit = max(1, int(os.getenv("RESOURCE_FLUFFLE_RESULT_LIMIT", "8")))
         self.timeout = max(5, int(os.getenv("RESOURCE_E621_TIMEOUT", "25")))
         self.min_interval_seconds = max(0.0, float(os.getenv("RESOURCE_E621_MIN_INTERVAL_SECONDS", "1")))
         self._request_spacing_lock = threading.Lock()
@@ -419,6 +425,8 @@ class ReverseSearchService:
     def split_tag_string(self, value):
         if not value:
             return []
+        if isinstance(value, (list, tuple, set)):
+            return [str(tag) for tag in value if str(tag)]
         return [tag for tag in str(value).split() if tag]
 
     def build_tag_groups(self, post):
@@ -439,11 +447,77 @@ class ReverseSearchService:
         if groups:
             return groups
 
+        # Recent e621 API responses expose grouped tags as arrays under
+        # ``tags`` rather than the legacy ``tag_string_*`` fields.
+        grouped_tags = post.get("tags")
+        if isinstance(grouped_tags, dict):
+            for label, _ in known_groups:
+                tags = self.split_tag_string(grouped_tags.get(label))
+                if tags:
+                    groups.append({"label": label, "tags": tags})
+            if groups:
+                return groups
+
         general_tags = self.split_tag_string(post.get("tag_string"))
         return [{"label": "general", "tags": general_tags[:80]}] if general_tags else []
 
     def summarize_resource(self, resource_payload):
         result = resource_payload.get("result") if isinstance(resource_payload, dict) else {}
+        raw = result.get("raw") if isinstance(result, dict) else None
+        if isinstance(raw, dict) and isinstance(raw.get("results"), list):
+            matches = []
+            for hit in raw["results"]:
+                if not isinstance(hit, dict):
+                    continue
+                matches.append({
+                    "id": hit.get("id"),
+                    "url": hit.get("url"),
+                    "platform": hit.get("platform"),
+                    "match": hit.get("match"),
+                    "distance": hit.get("distance"),
+                    "authors": hit.get("authors") or [],
+                    "is_sfw": hit.get("isSfw"),
+                })
+            preferred = next(
+                (hit for hit in matches if str(hit.get("platform") or "").lower() == "e621"),
+                matches[0] if matches else {},
+            )
+            post = raw.get("e621_post") if isinstance(raw.get("e621_post"), dict) else {}
+            post_id = post.get("id") or preferred.get("id")
+            summary = {
+                "post_id": post_id,
+                "post_url": (
+                    f"https://e621.net/posts/{post.get('id')}"
+                    if post.get("id")
+                    else preferred.get("url")
+                ),
+                "platform": preferred.get("platform"),
+                "match": preferred.get("match"),
+                "distance": preferred.get("distance"),
+                "authors": preferred.get("authors", []),
+                "match_count": len(matches),
+                "matches": matches,
+                "up_score": post.get("up_score"),
+                "down_score": post.get("down_score"),
+                "score": post.get("score"),
+                "fav_count": post.get("fav_count"),
+                "rating": post.get("rating"),
+                "source_url": post.get("source"),
+                "file_url": post.get("file_url"),
+                "sample_url": post.get("sample_url"),
+                "preview_file_url": post.get("preview_file_url"),
+                "created_at": post.get("created_at"),
+                "updated_at": post.get("updated_at"),
+                "md5": post.get("md5"),
+                "width": post.get("image_width"),
+                "height": post.get("image_height"),
+                "file_ext": post.get("file_ext"),
+                "file_size": post.get("file_size"),
+                "description": post.get("description"),
+                "tag_groups": self.build_tag_groups(post),
+                "tag_count": post.get("tag_count"),
+            }
+            return summary
         first_hit = self.first_raw_hit(result)
         post = self.extract_post_payload(result)
         summary = {
@@ -487,7 +561,19 @@ class ReverseSearchService:
         if not isinstance(resource, dict):
             return None
         summary = resource.get("summary")
-        if not isinstance(summary, dict):
+        result = resource.get("result") if isinstance(resource.get("result"), dict) else {}
+        raw = result.get("raw") if isinstance(result.get("raw"), dict) else {}
+        e621_post = raw.get("e621_post") if isinstance(raw.get("e621_post"), dict) else {}
+        refreshed_tag_groups = self.build_tag_groups(e621_post)
+        should_refresh_summary = (
+            not isinstance(summary, dict)
+            or (
+                resource.get("source") == "fluffle"
+                and refreshed_tag_groups
+                and not summary.get("tag_groups")
+            )
+        )
+        if should_refresh_summary:
             resource["summary"] = self.summarize_resource(resource)
             self.upsert_cached_resource(resource)
         return resource
@@ -543,21 +629,56 @@ class ReverseSearchService:
         return
 
     def reverse_search_image(self, image_path):
-        if not self.login or not self.api_key:
-            return {"error": "Authentication required. Set E621_LOGIN and E621_API_KEY."}
+        try:
+            with Image.open(image_path) as source:
+                image = ImageOps.exif_transpose(source)
+                image.seek(0)
+                image = image.copy()
+                image.thumbnail((4096, 4096), Image.Resampling.LANCZOS)
+                if image.mode not in {"RGB", "RGBA"}:
+                    image = image.convert("RGBA" if "transparency" in image.info else "RGB")
 
-        with open(image_path, "rb") as f:
-            file_bytes = f.read()
+                # Fluffle recommends a 256px shortest edge; this also avoids
+                # sending oversized originals while retaining enough detail.
+                width, height = image.size
+                shortest = min(width, height)
+                if shortest > 256:
+                    scale = 256 / shortest
+                    image = image.resize(
+                        (max(1, round(width * scale)), max(1, round(height * scale))),
+                        Image.Resampling.LANCZOS,
+                    )
 
-        content_type = mimetypes.guess_type(image_path.name)[0] or "application/octet-stream"
-        boundary, body = self.build_multipart_body({}, image_path.name, file_bytes, content_type)
+                output = io.BytesIO()
+                image.save(output, format="PNG", optimize=True)
+                while output.tell() > 4 * 1024 * 1024 and min(image.size) > 256:
+                    width, height = image.size
+                    scale = max(0.75, (4 * 1024 * 1024 / output.tell()) ** 0.5 * 0.9)
+                    new_size = (max(256, round(width * scale)), max(256, round(height * scale)))
+                    if new_size == image.size:
+                        break
+                    image = image.resize(new_size, Image.Resampling.LANCZOS)
+                    output = io.BytesIO()
+                    image.save(output, format="PNG", optimize=True)
+                file_bytes = output.getvalue()
+        except Exception as exc:
+            return {"error": f"Could not prepare image for Fluffle: {exc}"}
+
+        if len(file_bytes) > 4 * 1024 * 1024:
+            return {"error": "Image is still larger than Fluffle's 4 MiB upload limit after shrinking."}
+
+        boundary, body = self.build_multipart_body(
+            {"limit": self.fluffle_result_limit},
+            f"{Path(image_path).stem}.png",
+            file_bytes,
+            "image/png",
+        )
         headers = {
             "User-Agent": self.user_agent,
             "Content-Type": f"multipart/form-data; boundary={boundary}",
-            "Authorization": "Basic "
-            + b64encode(f"{self.login}:{self.api_key}".encode("utf-8")).decode("ascii"),
+            "Accept": "application/json",
         }
-        req = urllib.request.Request(self.iqdb_url, data=body, headers=headers, method="POST")
+        req = urllib.request.Request(self.fluffle_url, data=body, headers=headers, method="POST")
 
         self.acquire_request_slot()
         try:
@@ -580,34 +701,46 @@ class ReverseSearchService:
             parsed = None
 
         if http_status == 429:
-            return {
-                "error": "ShortLimitReached",
-                "message": "Reverse search short-period rate limit reached.",
-                "retry_after_seconds": self.min_interval_seconds,
-                "http_status": http_status,
-            }
-        if not raw_output:
-            return {"error": "EmptyResult", "http_status": http_status}
-        if isinstance(parsed, dict) and parsed.get("message"):
-            return {"error": parsed["message"], "http_status": http_status, "raw": parsed}
-
-        posts = parsed.get("posts") if isinstance(parsed, dict) else parsed
-        if isinstance(posts, list):
-            if not posts:
-                return {"error": "NoResults", "http_status": http_status, "raw": parsed}
-            urls = []
-            for result in posts:
-                post_id = result.get("post_id") if isinstance(result, dict) else None
-                if post_id:
-                    urls.append(f"https://e621.net/posts/{post_id}")
-            return {
-                "http_status": http_status,
-                "match_count": len(posts),
-                "result_urls": urls,
-                "raw": parsed,
-            }
-
-        return {"http_status": http_status, "raw": parsed if parsed is not None else raw_output}
+            return {"error": "RateLimitReached", "message": "Fluffle rate limit reached.", "http_status": http_status}
+        if http_status < 200 or http_status >= 300:
+            errors = parsed.get("errors") if isinstance(parsed, dict) else None
+            message = "; ".join(str(item.get("message", "")) for item in errors if isinstance(item, dict)) if errors else ""
+            return {"error": message or f"Fluffle request failed with status {http_status}", "http_status": http_status, "raw": parsed}
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("results"), list):
+            return {"error": "Unexpected response from Fluffle", "http_status": http_status, "raw": parsed}
+        matches = parsed["results"]
+        raw = parsed
+        raw["e621_post_lookup_attempted"] = True
+        e621_hit = next(
+            (
+                hit for hit in matches
+                if isinstance(hit, dict) and str(hit.get("platform") or "").lower() == "e621"
+            ),
+            None,
+        )
+        if e621_hit:
+            match_id = str(e621_hit.get("id") or "")
+            post_id = match_id.rsplit("_", 1)[-1] if match_id.startswith("e621_") else ""
+            if not post_id.isdigit():
+                match_url = str(e621_hit.get("url") or "")
+                post_id = match_url.rstrip("/").rsplit("/", 1)[-1]
+            if post_id.isdigit():
+                post_payload, _ = self.perform_json_request(
+                    f"{self.api_base_url}/posts/{post_id}.json?mode=extended"
+                )
+                if post_payload.get("ok"):
+                    post_data = post_payload.get("data")
+                    if isinstance(post_data, dict):
+                        raw["e621_post"] = post_data.get("post", post_data)
+                        raw["e621_post_extended"] = isinstance(
+                            raw["e621_post"].get("tags"), dict
+                        )
+        return {
+            "http_status": http_status,
+            "match_count": len(matches),
+            "result_urls": [hit.get("url") for hit in matches if isinstance(hit, dict) and hit.get("url")],
+            "raw": raw,
+        }
 
     def get_or_update_lookup_data(self, rel_path, force=False):
         abs_path = self.resolve_media_path(rel_path)
@@ -620,7 +753,21 @@ class ReverseSearchService:
 
         resource_key = abs_path.name
         cached_resource = self.cached_resource_data(abs_path)
-        if not force and isinstance(cached_resource, dict):
+        cached_result = cached_resource.get("result", {}) if isinstance(cached_resource, dict) else {}
+        cached_raw = cached_result.get("raw", {}) if isinstance(cached_result, dict) else {}
+        cached_hits = cached_raw.get("results", []) if isinstance(cached_raw, dict) else []
+        has_e621_hit = any(
+            isinstance(hit, dict) and str(hit.get("platform") or "").lower() == "e621"
+            for hit in cached_hits
+        )
+        e621_metadata_ready = not has_e621_hit or bool(cached_raw.get("e621_post_extended"))
+        if (
+            not force
+            and isinstance(cached_resource, dict)
+            and cached_resource.get("source") == "fluffle"
+            and cached_raw.get("e621_post_lookup_attempted")
+            and e621_metadata_ready
+        ):
             return {
                 "ok": True,
                 "cached": True,
@@ -635,7 +782,7 @@ class ReverseSearchService:
             "file_name": abs_path.name,
             "rel_path": self.safe_rel_path(abs_path),
             "fetched_at": now,
-            "source": "e621_iqdb",
+            "source": "fluffle",
             "result": result,
         }
         resource_payload["summary"] = self.summarize_resource(resource_payload)

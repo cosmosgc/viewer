@@ -48,6 +48,11 @@ def post_import_state(post):
             "target_dir": str(target_dir.relative_to(RESULT_DIR)),
             "matching_files": matching_files,
         }
+    return {
+        "imported": False,
+        "target_dir": str(target_dir.relative_to(RESULT_DIR)),
+        "matching_files": [],
+    }
 
 
 def register_routes(flask_app):
@@ -336,17 +341,28 @@ def register_routes(flask_app):
         if status != 200 or not payload.get("ok"):
             return jsonify(payload), status
 
-        posts = payload.get("data", {}).get("posts", [])
+        listing = payload.get("data")
+        if isinstance(listing, list):
+            posts = listing
+        elif isinstance(listing, dict):
+            posts = listing.get("posts", [])
+            if not isinstance(posts, list):
+                posts = []
+        else:
+            posts = []
+
         last_seen_dt = lookup_service.parse_post_created_at(last_seen_at) if last_seen_at else None
         filtered_posts = []
-        for post in posts if isinstance(posts, list) else []:
+        for post in posts:
+            if not isinstance(post, dict):
+                continue
             created_dt = lookup_service.parse_post_created_at(post.get("created_at"))
             if last_seen_dt is not None and created_dt is not None and created_dt <= last_seen_dt:
                 continue
             post["library_state"] = watch_import_state(post)
             filtered_posts.append(post)
 
-        hit_last_seen_boundary = len(filtered_posts) < len(posts if isinstance(posts, list) else [])
+        hit_last_seen_boundary = len(filtered_posts) < len(posts)
         filtered_posts.sort(
             key=lambda post: lookup_service.parse_post_created_at(post.get("created_at")) or dt.datetime.min
         )
@@ -357,8 +373,8 @@ def register_routes(flask_app):
             "page": page_num,
             "limit": limit_num,
             "has_prev_page": page_num > 1,
-            "has_next_page": len(posts if isinstance(posts, list) else []) >= limit_num and not hit_last_seen_boundary,
-            "source_count": len(posts if isinstance(posts, list) else []),
+            "has_next_page": len(posts) >= limit_num and not hit_last_seen_boundary,
+            "source_count": len(posts),
             "returned_count": len(filtered_posts),
         }
         return jsonify(payload), 200
@@ -399,8 +415,11 @@ def register_routes(flask_app):
             return jsonify({"ok": False, "message": "Invalid or missing post created_at"}), 400
 
         file_info = post.get("file") if isinstance(post.get("file"), dict) else {}
-        source_url = file_info.get("url")
-        ext = str(file_info.get("ext") or "").strip().lower()
+        files = post.get("files") if isinstance(post.get("files"), dict) else {}
+        file_meta = files.get("meta") if isinstance(files.get("meta"), dict) else {}
+        original_file = files.get("original") if isinstance(files.get("original"), dict) else {}
+        source_url = file_info.get("url") or original_file.get("url")
+        ext = str(file_info.get("ext") or file_meta.get("ext") or "").strip().lower()
         if not source_url:
             return jsonify({"ok": False, "message": "Post has no downloadable file URL"}), 400
         if not ext:

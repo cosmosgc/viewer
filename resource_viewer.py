@@ -18,6 +18,7 @@ from viewer_context import (
     pystray,
 )
 from viewer_routes import register_routes
+from viewer_access import register_access_gate
 from viewer_security import register_ip_blocking
 from viewer_status import detect_local_ip, detect_public_ip, run_status_window
 from viewer_store import (
@@ -51,6 +52,7 @@ from viewer_support import (
 )
 
 register_ip_blocking(app)
+register_access_gate(app)
 register_routes(app)
 
 
@@ -87,7 +89,7 @@ if __name__ == "__main__":
     ensure_inbox_dir()
     host = os.getenv("RESOURCE_HOST", "0.0.0.0")
     port = int(os.getenv("RESOURCE_PORT", "5000"))
-    debug = os.getenv("RESOURCE_DEBUG", "1").lower() in {"1", "true", "yes", "on"}
+    debug = os.getenv("RESOURCE_DEBUG", "0").lower() in {"1", "true", "yes", "on"}
     gui_mode = os.getenv("RESOURCE_GUI", "1").lower() in {"1", "true", "yes", "on"}
     if getattr(sys, "frozen", False) and gui_mode:
         run_status_window(app, host=host, port=port, debug=debug)
