@@ -1,8 +1,10 @@
 <!doctype html>
+{% from "_site_nav.html" import site_nav with context %}
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site_nav.css') }}">
   <title>Security</title>
   <style>
     body { margin: 0; font-family: Segoe UI, Arial, sans-serif; background: #eef3fb; color: #172033; }
@@ -63,13 +65,9 @@
       <span class="badge red">{{ auto_blocks|length }} auto-blocked</span>
       <span class="badge">{{ manual_ips|length }} manual</span>
       <span class="badge green">{{ whitelist_ips|length }} whitelisted</span>
-      <a href="{{ url_for('index') }}">Gallery</a>
-      <a href="{{ url_for('lookup_view') }}">Lookup</a>
-      <a href="{{ url_for('watch_view') }}">Watch</a>
-      <a href="{{ url_for('stats_view') }}">Stats</a>
-      <a href="{{ url_for('pinned') }}">Pinned</a>
       <span class="topbar-note">Auto-block: {{ auto_cfg.not_found_threshold }}x 404 in {{ auto_cfg.not_found_window_s }}s · whitelist always wins · all other IPs get 403</span>
     </div>
+    {{ site_nav() }}
     <div id="pageStatus" class="status-line"></div>
     <div class="layout">
 

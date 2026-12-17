@@ -1,10 +1,12 @@
+{% from "_site_nav.html" import site_nav with context %}
 <!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <title>Access denied</title>
+    <title>Access denied</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='site_nav.css') }}">
   <style>
     body {
       margin: 0; min-height: 100vh; display: grid; place-items: center;
@@ -40,6 +42,7 @@
     <p>This request was rejected by the server's security policy.</p>
     <div class="reason">{{ reason }}</div>
     <div class="meta">Client IP: <span>{{ ip or 'unknown' }}</span></div>
+    {{ site_nav() }}
   </div>
 </body>
 </html>

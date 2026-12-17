@@ -66,5 +66,7 @@ time-based cache.
 - Auto-unblock safely handles a malformed non-object JSON file.
 - Full index sync startup/state transitions are protected against concurrent
   sync requests, and cleanup still runs if schema setup fails.
+- SQLite connections in the lookup cache and media index are explicitly closed
+  after each operation to avoid leaking file handles.
 - Flask debug mode now defaults off; enable `RESOURCE_DEBUG=1` only for local
   development.

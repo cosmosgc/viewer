@@ -1,8 +1,10 @@
 <!doctype html>
+{% from "_site_nav.html" import site_nav with context %}
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site_nav.css') }}">
   <title>Resource Stats</title>
   <style>
     :root {
@@ -53,15 +55,9 @@
     <div class="topbar">
       <h2 style="margin:0;">Resource Stats</h2>
       <span class="badge">{{ chart_data.total }} files in current view</span>
-      <a href="{{ url_for('index') }}">Gallery</a>
-      <a href="{{ url_for('lookup_view') }}">Lookup</a>
-      <a href="{{ url_for('watch_view') }}">Watch</a>
-      <a href="{{ url_for('security_view') }}">Security</a>
-      <a href="{{ url_for('pinned') }}">Pinned ({{ pinned_count }})</a>
-      <a href="{{ url_for('upload_resources') }}">Upload</a>
-      <a href="{{ url_for('ingest_resources') }}">Ingest Folder ({{ inbox_count }})</a>
       <span style="font-size:12px;color:#667085;">Result dir: {{ result_dir }}</span>
     </div>
+    {{ site_nav() }}
 
     <div class="panel">
       <form method="get" action="{{ url_for('stats_view') }}" class="filters">

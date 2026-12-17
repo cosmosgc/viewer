@@ -1,0 +1,91 @@
+{% from "_site_nav.html" import site_nav with context %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Import Compression Options</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='site_nav.css') }}">
+  <style>
+    body { font-family: Segoe UI, Arial, sans-serif; margin:20px; background:#f5f6fa; color:#172033; }
+    h1 { margin:0 0 5px; }
+    .subtitle { color:#64748b; margin:0 0 15px; }
+    .panel { max-width:900px; background:#fff; border:1px solid #dce2ed; border-radius:14px; padding:18px; margin:18px 0; }
+    .toggle-row { display:flex; gap:12px; align-items:flex-start; padding:14px; background:#f8fafc; border:1px solid #dce2ed; border-radius:10px; }
+    .toggle-row input { width:20px; height:20px; margin:1px 0 0; accent-color:#176b42; }
+    .toggle-row strong { display:block; font-size:16px; }
+    .toggle-row small { display:block; margin-top:5px; color:#64748b; line-height:1.45; }
+    .save { margin-top:14px; padding:9px 14px; border:0; border-radius:8px; background:#176b42; color:#fff; font:inherit; font-weight:700; cursor:pointer; }
+    .flash { max-width:900px; padding:10px 12px; border:1px solid #a8d7b8; border-radius:8px; color:#185b32; background:#effaf2; }
+    .config-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px; }
+    .config-card { padding:14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; }
+    .config-card h3 { margin:0 0 10px; }
+    .config-card ul { padding-left:20px; margin:0; line-height:1.8; }
+    .note { color:#64748b; font-size:13px; line-height:1.55; }
+    @media(max-width:600px) { body { margin:12px; } }
+  </style>
+</head>
+<body>
+  <h1>Import Compression Options</h1>
+  <p class="subtitle">Choose whether new e621 imports are automatically prepared for compression.</p>
+  {{ site_nav() }}
+
+  {% with messages = get_flashed_messages() %}
+    {% if messages %}{% for message in messages %}<p class="flash" role="status">{{ message }}</p>{% endfor %}{% endif %}
+  {% endwith %}
+
+  <section class="panel">
+    <h2>Automatic compression for new imports</h2>
+    <form method="post" action="{{ url_for('compression_options_view') }}">
+      <label class="toggle-row">
+        <input type="checkbox" name="auto_compress" {% if auto_compress %}checked{% endif %}>
+        <span>
+          <strong>Compress supported posts after import</strong>
+          <small>
+            New video and supported still-image imports are queued using the defaults below.
+            GIF and animated images are skipped. This setting affects future imports only.
+          </small>
+        </span>
+      </label>
+      <button class="save" type="submit">Save import options</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h2>Defaults used for imported posts</h2>
+    <div class="config-grid">
+      <div class="config-card">
+        <h3>Video</h3>
+        <ul>
+          <li>Codec: {{ video_defaults.codec|upper }}</li>
+          <li>Quality: CRF {{ video_defaults.crf }}</li>
+          <li>Preset: {{ video_defaults.preset }}</li>
+          <li>Audio: {{ video_defaults.audio_bitrate }}</li>
+        </ul>
+      </div>
+      <div class="config-card">
+        <h3>Images</h3>
+        <ul>
+          <li>JPEG/WebP quality: {{ image_defaults.quality }}</li>
+          <li>Maximum long edge: {{ image_defaults.resize_max_dimension }} px</li>
+          <li>PNG: optimized lossless</li>
+          <li>BMP: lossless</li>
+        </ul>
+      </div>
+      <div class="config-card">
+        <h3>Safety</h3>
+        <ul>
+          <li>Review before replacing: {{ 'On' if review_before_replace else 'Off' }}</li>
+          <li>Originals are not replaced until you accept the candidate.</li>
+          <li>Only a smaller candidate can replace the original.</li>
+        </ul>
+      </div>
+    </div>
+    <p class="note">
+      Imported compression jobs appear under <a href="{{ url_for('compression_view') }}">Compress → Process list</a>.
+      WebM uses VP9, AVI uses H.264, and other supported video containers use the selected H.265 codec.
+      CRF 35 and the slow preset favor smaller files over quality or speed.
+    </p>
+  </section>
+</body>
+</html>

@@ -1,11 +1,13 @@
 {% from "_remote_post_viewer.html" import remote_post_modal %}
 <!doctype html>
+{% from "_site_nav.html" import site_nav with context %}
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Watch</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='remote_post_viewer.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site_nav.css') }}">
   <style>
     body { margin: 0; font-family: Segoe UI, Arial, sans-serif; background: #eef3fb; color: #172033; }
     a { color: #1262ff; text-decoration: none; }
@@ -76,13 +78,9 @@
     <div class="topbar">
       <h2 style="margin:0;">Watch</h2>
       <span class="badge">{{ watches|length }} watches</span>
-      <a href="{{ url_for('index') }}">Gallery</a>
-      <a href="{{ url_for('lookup_view') }}">Lookup</a>
-      <a href="{{ url_for('stats_view') }}">Stats</a>
-      <a href="{{ url_for('security_view') }}">Security</a>
-      <a href="{{ url_for('pinned') }}">Pinned ({{ pinned_count }})</a>
       <span class="topbar-note">Result dir: {{ result_dir }}</span>
     </div>
+    {{ site_nav() }}
     <div class="layout">
       <section class="panel">
         <div class="panel-head">

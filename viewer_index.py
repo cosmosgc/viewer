@@ -15,6 +15,7 @@ import os
 import sqlite3
 import threading
 import time
+from contextlib import closing
 from pathlib import Path
 
 SCHEMA = """
@@ -76,21 +77,21 @@ def connect():
 
 
 def ensure_schema():
-    with _lock, connect() as conn:
+    with _lock, closing(connect()) as conn:
         conn.executescript(SCHEMA)
         conn.commit()
 
 
 def get_meta(key, default=""):
     ensure_schema()
-    with _lock, connect() as conn:
+    with _lock, closing(connect()) as conn:
         row = conn.execute("SELECT value FROM index_meta WHERE key = ?", (key,)).fetchone()
     return row["value"] if row else default
 
 
 def set_meta(key, value):
     ensure_schema()
-    with _lock, connect() as conn:
+    with _lock, closing(connect()) as conn:
         conn.execute(
             "INSERT INTO index_meta(key, value) VALUES(?, ?) "
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -100,7 +101,7 @@ def set_meta(key, value):
 
 
 def get_status():
-    with _lock, connect() as conn:
+    with _lock, closing(connect()) as conn:
         try:
             count = conn.execute("SELECT COUNT(*) AS c FROM media_index").fetchone()["c"]
         except Exception:
@@ -224,7 +225,7 @@ def sync_full():
                     if row:
                         found[rel] = row
 
-        with _lock, connect() as conn:
+        with _lock, closing(connect()) as conn:
             existing = {}
             for r in conn.execute(
                 "SELECT rel_path, size_bytes, mtime, has_lookup_data, up_score, down_score FROM media_index"
@@ -326,7 +327,7 @@ def upsert_path(abs_path):
     row = _row_for_file(p, rel, st, parse_dt_from_name, dt)
     if not row:
         return False
-    with _lock, connect() as conn:
+    with _lock, closing(connect()) as conn:
         lookups = _lookup_map(conn, [rel])
         lk = lookups.get(rel, (0, 0, 0))
         conn.execute(
@@ -357,7 +358,7 @@ def remove_rel_path(rel_path):
     rel = str(rel_path or "").replace("\\", "/").strip()
     if not rel:
         return False
-    with _lock, connect() as conn:
+    with _lock, closing(connect()) as conn:
         conn.execute("DELETE FROM media_index WHERE rel_path = ?", (rel,))
         conn.commit()
     return True
@@ -369,7 +370,7 @@ def refresh_lookup_fields(rel_paths):
     rels = [str(r).replace("\\", "/") for r in (rel_paths or []) if r]
     if not rels:
         return 0
-    with _lock, connect() as conn:
+    with _lock, closing(connect()) as conn:
         lookups = _lookup_map(conn, rels)
         for rel, (has_data, up, down) in lookups.items():
             conn.execute(
@@ -403,7 +404,9 @@ def _escape_like(s):
 
 
 def query_media(year="", month="", day="", q="", media="all", sort_order="date_desc",
-                page=1, page_size=120, pinned_abs=None):
+                page=1, page_size=120, pinned_abs=None, extension="",
+                min_size_bytes=None, max_size_bytes=None, compression_paths=None,
+                compression_filter=""):
     """Single-SQL filtered/sorted/paginated query. Returns (items, total, page, pages, norm_sort)."""
     ensure_schema()
     result_dir, _ = _paths()
@@ -433,10 +436,32 @@ def query_media(year="", month="", day="", q="", media="all", sort_order="date_d
         where.append("(name_lower LIKE ? ESCAPE '\\' OR rel_lower LIKE ? ESCAPE '\\')")
         like = f"%{_escape_like(q)}%"
         params.extend([like, like])
+    extension = str(extension or "").strip().lower()
+    if extension:
+        where.append("lower(file_name) LIKE ?")
+        params.append(f"%{extension}")
+    if min_size_bytes is not None:
+        where.append("size_bytes >= ?")
+        params.append(max(0, int(min_size_bytes)))
+    if max_size_bytes is not None:
+        where.append("size_bytes <= ?")
+        params.append(max(0, int(max_size_bytes)))
+    compression_filter = str(compression_filter or "").lower()
+    compressed_paths = sorted(set(compression_paths or []))
+    if compression_filter == "compressed":
+        where.append("rel_path IN (SELECT rel_path FROM temp_compressed_rel_paths)")
+    elif compression_filter == "uncompressed":
+        where.append("rel_path NOT IN (SELECT rel_path FROM temp_compressed_rel_paths)")
     where_sql = ("WHERE " + " AND ".join(where)) if where else ""
 
     page_size = max(1, min(int(page_size or 120), 500))
-    with _lock, connect() as conn:
+    with _lock, closing(connect()) as conn:
+        if compression_filter in {"compressed", "uncompressed"}:
+            conn.execute("CREATE TEMP TABLE temp_compressed_rel_paths (rel_path TEXT PRIMARY KEY)")
+            conn.executemany(
+                "INSERT OR IGNORE INTO temp_compressed_rel_paths (rel_path) VALUES (?)",
+                ((rel_path,) for rel_path in compressed_paths),
+            )
         total = conn.execute(f"SELECT COUNT(*) AS c FROM media_index {where_sql}", params).fetchone()["c"]
         pages = max(1, (total + page_size - 1) // page_size)
         page = min(max(1, int(page or 1)), pages)
@@ -482,7 +507,7 @@ def collect_calendar():
     Only directories that (transitively) contain indexed media are listed.
     """
     ensure_schema()
-    with _lock, connect() as conn:
+    with _lock, closing(connect()) as conn:
         dir_rows = conn.execute("SELECT DISTINCT dir_path FROM media_index").fetchall()
 
     def _sort_key(name):
@@ -524,7 +549,7 @@ def timeline_counts():
     daily = defaultdict(lambda: {"all": 0, "image": 0, "video": 0})
     monthly = defaultdict(lambda: {"all": 0, "image": 0, "video": 0})
     yearly = defaultdict(lambda: {"all": 0, "image": 0, "video": 0})
-    with _lock, connect() as conn:
+    with _lock, closing(connect()) as conn:
         for r in conn.execute(
             "SELECT year, month, day, kind, COUNT(*) AS c FROM media_index GROUP BY year, month, day, kind"
         ).fetchall():

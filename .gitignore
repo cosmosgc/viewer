@@ -10,3 +10,4 @@ reverse_lookup.sqlite3
 auto_blocked_ips.json
 known_ips.json
 security.log
+.compression_review/

@@ -1,3 +1,4 @@
+{% from "_site_nav.html" import site_nav with context %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -5,33 +6,189 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Pinned Resources</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='remote_post_viewer.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site_nav.css') }}">
   <style>
     body { font-family: Segoe UI, Arial, sans-serif; margin: 20px; background: #f5f6fa; color: #222; }
+    body.modal-open { overflow: hidden; }
     .topbar { display: flex; gap: 10px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
     .badge { background: #ff7a00; color: #fff; padding: 3px 8px; border-radius: 999px; font-size: 12px; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+    form.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: #fff; border: 1px solid #ddd; padding: 12px; border-radius: 10px; margin-bottom: 16px; }
+    input, select, button { padding: 7px 9px; border: 1px solid #ccc; border-radius: 7px; font: inherit; }
+    button { cursor: pointer; background: #111; color: #fff; border: none; }
+    .view-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; padding: 14px; margin: 0 0 16px; background: linear-gradient(180deg, #f7faff 0%, #edf4ff 100%); border: 1px solid #d8e6fb; border-radius: 16px; }
+    .view-options .field { display: grid; gap: 6px; }
+    .view-options label { font-size: 12px; color: #516173; }
+    .toggle-option { display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 10px 12px; background: #fff; border: 1px solid #d6deec; border-radius: 12px; }
+    .toggle-option input { margin: 0; }
+    .secondary-btn { background: #274064; color: #fff; }
+    .grid { --grid-gap: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--grid-gap); }
+    .grid.columns-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid.columns-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .grid.columns-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .grid.columns-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .grid.columns-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    .grid.density-compact { --grid-gap: 10px; }
+    .grid.density-compact .card { padding: 8px; }
+    .grid.density-cozy { --grid-gap: 16px; }
+    .grid.density-cozy .card { padding: 12px; }
     .card { background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 10px; }
-    .preview-btn { border: none; padding: 0; background: transparent; width: 100%; cursor: pointer; }
-    .preview { width: 100%; height: 180px; object-fit: cover; background: #eee; border-radius: 8px; display: block; }
+    .preview-btn { position: relative; border: none; padding: 0; background: transparent; width: 100%; cursor: pointer; }
+    .preview { width: 100%; height: 180px; object-fit: contain; background: #eee; border-radius: 8px; display: block; }
+    .grid.preview-cover .preview { object-fit: cover; }
+    .grid.ratio-square .preview-frame { aspect-ratio: 1 / 1; }
+    .grid.ratio-wide .preview-frame { aspect-ratio: 16 / 10; }
+    .preview-frame { position: relative; width: 100%; aspect-ratio: 4 / 3; background: #eee; border-radius: 8px; overflow: hidden; }
+    .preview-frame .preview { width: 100%; height: 100%; object-fit: contain; }
+    .kind-pill { position: absolute; top: 8px; right: 8px; padding: 4px 8px; border-radius: 999px; background: rgba(17,24,39,.78); color: #fff; font-size: 11px; font-weight: 700; text-transform: uppercase; pointer-events: none; }
     .meta { font-size: 12px; color: #555; margin-top: 8px; line-height: 1.35; word-break: break-all; }
+    .meta.hidden-path .meta-path, .meta.hidden-date .meta-date, .meta.hidden-size .meta-size { display: none; }
+    .card.hidden-kind .kind-pill { display: none; }
     .actions { margin-top: 8px; display: flex; gap: 7px; flex-wrap: wrap; }
     .actions a, .actions button { font-size: 12px; text-decoration: none; }
     button { cursor: pointer; background: #777; color: #fff; border: none; border-radius: 7px; padding: 7px 9px; }
     .open-btn { background: #13213b; }
+    .pager { margin: 14px 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .pager a, .pager .disabled, .pager .info { font-size: 12px; text-decoration: none; border: 1px solid #d8deeb; background: #fff; border-radius: 999px; padding: 5px 10px; color: #223; }
+    .pager .disabled { background: #f3f5f9; color: #8b95a6; }
+    .pager .info { border-color: transparent; background: transparent; }
+    .empty { padding: 28px; border-radius: 10px; background: #fff; color: #64748b; text-align: center; }
+    .pinned-pools { margin: 0 0 18px; padding: 14px; background: #fffaf0; border: 1px solid #f1d7a7; border-radius: 12px; }
+    .pinned-pools h3 { margin: 0 0 4px; }
+    .pinned-pools-note { color: #7c6a4d; font-size: 12px; margin-bottom: 10px; }
+    .pool-manage-link { display: inline-block; margin: 0 0 12px; font-size: 13px; font-weight: 600; }
+    .pinned-pool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+    .pinned-pool-card { display: flex; gap: 10px; align-items: center; background: #fff; border: 1px solid #dce2ed; border-radius: 10px; padding: 8px; }
+    .pinned-pool-thumb { flex: 0 0 auto; width: 76px; height: 56px; border-radius: 8px; overflow: hidden; background: #eef2f7; }
+    .pinned-pool-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .pinned-pool-body { min-width: 0; }
+    .pinned-pool-body > a { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #172033; font-weight: 600; text-decoration: none; }
+    .pinned-pool-meta { color: #64748b; font-size: 11px; margin-top: 2px; }
+    .pinned-pool-actions { display: flex; gap: 6px; margin-top: 5px; }
+    .pinned-pool-actions form { margin: 0; }
+    .pinned-pool-actions button { background: #e8edf7; color: #172033; border-radius: 6px; padding: 4px 8px; font-size: 11px; }
+    @media (max-width: 920px) {
+      body { margin: 12px; }
+      form.filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      form.filters input, form.filters select, form.filters button, form.filters a { width: 100%; min-height: 40px; }
+      .grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
+      .grid.columns-2, .grid.columns-3, .grid.columns-4, .grid.columns-5, .grid.columns-6 { grid-template-columns: 1fr; }
+      .actions a, .actions button { min-height: 38px; }
+    }
+    @media (max-width: 640px) {
+      form.filters { grid-template-columns: 1fr; }
+      .topbar { gap: 8px; }
+    }
   </style>
 </head>
 <body>
   <div class="topbar">
     <h2 style="margin:0;">Pinned Resources</h2>
     <span class="badge js-total-count">{{ total }} files</span>
-    <a href="{{ url_for('index') }}">Back to Search</a>
-    <a href="{{ url_for('lookup_view') }}">Lookup</a>
-    <a href="{{ url_for('watch_view') }}">Watch</a>
-    <a href="{{ url_for('stats_view') }}">Stats</a>
-    <a href="{{ url_for('security_view') }}">Security</a>
-    <a href="{{ url_for('upload_resources') }}">Upload</a>
-    <a href="{{ url_for('ingest_resources') }}">Ingest Folder ({{ inbox_count }})</a>
     <span style="font-size:12px;color:#666;">Pinned total: <span class="js-pinned-count">{{ pinned_count }}</span></span>
+  </div>
+  {{ site_nav() }}
+
+  <section class="pinned-pools">
+    <h3>Pinned e621 pools</h3>
+    <div class="pinned-pools-note">Pool pins are stored and managed separately from pinned post files.</div>
+    <a class="pool-manage-link" href="{{ url_for('pinned_pools_view') }}">Search, filter, and manage all pinned pools →</a>
+    {% if pinned_pools %}
+    <div class="pinned-pool-grid">
+      {% for pool in pinned_pools %}
+      <article class="pinned-pool-card">
+        <a class="pinned-pool-thumb" href="{{ url_for('lookup_pool_detail_view', pool_id=pool.id) }}">
+          {% if pool.thumbnail_url %}<img src="{{ pool.thumbnail_url }}" alt="{{ pool.name }}" loading="lazy">{% endif %}
+        </a>
+        <div class="pinned-pool-body">
+          <a href="{{ url_for('lookup_pool_detail_view', pool_id=pool.id) }}">{{ pool.name }}</a>
+          <div class="pinned-pool-meta">{{ pool.post_count }} imported{% if pool.total_posts %} / {{ pool.total_posts }}{% endif %}</div>
+          <div class="pinned-pool-actions">
+            <form method="post" action="{{ url_for('lookup_pools_pin_route') }}">
+              <input type="hidden" name="pool_id" value="{{ pool.id }}">
+              <input type="hidden" name="back" value="{{ url_for('pinned') }}">
+              <button type="submit">Unpin pool</button>
+            </form>
+          </div>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="muted">No pinned pools yet.</div>
+    {% endif %}
+  </section>
+
+  <h3>Pinned posts</h3>
+  <form class="filters" method="get" action="{{ url_for('pinned') }}">
+    <input type="search" name="q" value="{{ q }}" placeholder="Search name/path">
+    <select name="year">
+      <option value="">All years</option>
+      {% for y in years %}<option value="{{ y }}" {% if year == y %}selected{% endif %}>{{ y }}</option>{% endfor %}
+    </select>
+    <select name="month">
+      <option value="">All months</option>
+      {% for m in months_by_year.get(year, []) %}<option value="{{ m }}" {% if month == m %}selected{% endif %}>{{ m }}</option>{% endfor %}
+    </select>
+    <select name="day">
+      <option value="">All days</option>
+      {% for d in days_by_ym.get(year ~ '-' ~ month, []) %}<option value="{{ d }}" {% if day == d %}selected{% endif %}>{{ d }}</option>{% endfor %}
+    </select>
+    <select name="media">
+      <option value="all" {% if media == 'all' %}selected{% endif %}>All media</option>
+      <option value="image" {% if media == 'image' %}selected{% endif %}>Images</option>
+      <option value="video" {% if media == 'video' %}selected{% endif %}>Videos</option>
+    </select>
+    <select name="sort">
+      <option value="date_desc" {% if sort_order == 'date_desc' %}selected{% endif %}>Date newest</option>
+      <option value="date_asc" {% if sort_order == 'date_asc' %}selected{% endif %}>Date oldest</option>
+      <option value="size_desc" {% if sort_order == 'size_desc' %}selected{% endif %}>Size largest</option>
+      <option value="size_asc" {% if sort_order == 'size_asc' %}selected{% endif %}>Size smallest</option>
+      <option value="name_asc" {% if sort_order == 'name_asc' %}selected{% endif %}>Name A–Z</option>
+      <option value="name_desc" {% if sort_order == 'name_desc' %}selected{% endif %}>Name Z–A</option>
+      <option value="path_asc" {% if sort_order == 'path_asc' %}selected{% endif %}>Path A–Z</option>
+      <option value="path_desc" {% if sort_order == 'path_desc' %}selected{% endif %}>Path Z–A</option>
+      <option value="type_asc" {% if sort_order == 'type_asc' %}selected{% endif %}>Type A–Z</option>
+      <option value="type_desc" {% if sort_order == 'type_desc' %}selected{% endif %}>Type Z–A</option>
+    </select>
+    <select id="pageSizeField" name="page_size" aria-label="Items per page">
+      {% for n in [12, 24, 60, 120, 240] %}<option value="{{ n }}" {% if page_size == n %}selected{% endif %}>{{ n }} / page</option>{% endfor %}
+    </select>
+    <button type="submit">Apply</button>
+    <a href="{{ url_for('pinned') }}">Reset</a>
+  </form>
+
+  <div class="view-options">
+    <div class="field">
+      <label for="viewPageSize">Items per page</label>
+      <select id="viewPageSize">{% for n in [12, 24, 60, 120, 240] %}<option value="{{ n }}">{{ n }}</option>{% endfor %}</select>
+    </div>
+    <div class="field">
+      <label for="viewColumns">Columns</label>
+      <select id="viewColumns"><option value="auto">Auto</option>{% for n in [2, 3, 4, 5, 6] %}<option value="{{ n }}">{{ n }}</option>{% endfor %}</select>
+    </div>
+    <div class="field">
+      <label for="viewPreviewFit">Preview fit</label>
+      <select id="viewPreviewFit"><option value="contain">Contain</option><option value="cover">Cover</option></select>
+    </div>
+    <div class="field">
+      <label for="viewPreviewRatio">Preview ratio</label>
+      <select id="viewPreviewRatio"><option value="classic">Classic 4:3</option><option value="square">Square</option><option value="wide">Wide</option></select>
+    </div>
+    <div class="field">
+      <label for="viewDensity">Card density</label>
+      <select id="viewDensity"><option value="default">Default</option><option value="compact">Compact</option><option value="cozy">Cozy</option></select>
+    </div>
+    <label class="toggle-option"><input id="viewShowPath" type="checkbox" checked> Show path</label>
+    <label class="toggle-option"><input id="viewShowDate" type="checkbox" checked> Show date</label>
+    <label class="toggle-option"><input id="viewShowSize" type="checkbox"> Show size</label>
+    <label class="toggle-option"><input id="viewShowKind" type="checkbox"> Show type</label>
+    <div class="field" style="align-self:end;"><button id="resetViewBtn" type="button" class="secondary-btn">Reset View</button></div>
+  </div>
+
+  <div class="pager">
+    {% if page > 1 %}<a href="{{ url_for('pinned', q=q, year=year, month=month, day=day, media=media, sort=sort_order, page=page-1, page_size=page_size) }}">Previous</a>{% else %}<span class="disabled">Previous</span>{% endif %}
+    <span class="info">Page {{ page }} / {{ pages }} · {{ total }} files · {{ page_size }} per page</span>
+    {% if page < pages %}<a href="{{ url_for('pinned', q=q, year=year, month=month, day=day, media=media, sort=sort_order, page=page+1, page_size=page_size) }}">Next</a>{% else %}<span class="disabled">Next</span>{% endif %}
   </div>
 
   <div class="grid" id="pinnedGrid">
@@ -39,19 +196,26 @@
       <div class="card" data-index="{{ loop.index0 }}" data-abs-path="{{ item.abs_path }}" data-rel-path="{{ item.rel_path }}" data-name="{{ item.name }}" data-kind="{{ item.kind }}" data-date="{{ item.display_dt }}">
         {% if item.kind == "image" %}
           <button class="preview-btn js-open-modal" type="button" data-index="{{ loop.index0 }}">
-            <img class="preview" src="{{ url_for('media', rel_path=item.rel_path) }}" alt="{{ item.name }}" loading="lazy">
+            <div class="preview-frame">
+              <span class="kind-pill">{{ item.kind }}</span>
+              <img class="preview" src="{{ url_for('media', rel_path=item.rel_path) }}" alt="{{ item.name }}" loading="lazy">
+            </div>
           </button>
         {% else %}
           <button class="preview-btn js-open-modal" type="button" data-index="{{ loop.index0 }}">
-            <video class="preview" preload="metadata">
-              <source src="{{ url_for('media', rel_path=item.rel_path) }}">
-            </video>
+            <div class="preview-frame">
+              <span class="kind-pill">{{ item.kind }}</span>
+              <video class="preview" preload="metadata">
+                <source src="{{ url_for('media', rel_path=item.rel_path) }}">
+              </video>
+            </div>
           </button>
         {% endif %}
         <div class="meta">
           <strong>{{ item.name }}</strong><br>
-          Date: {{ item.display_dt }}<br>
-          Path: {{ item.rel_path }}
+          <span class="meta-date">Date: {{ item.display_dt }}</span><br class="meta-date">
+          <span class="meta-size">Size: {{ item.size_label }}</span><br class="meta-size">
+          <span class="meta-path">Path: {{ item.rel_path }}</span>
         </div>
         <div class="actions">
           <button type="button" class="open-btn js-open-modal" data-index="{{ loop.index0 }}">Open</button>
@@ -68,6 +232,12 @@
         </div>
       </div>
     {% endfor %}
+  </div>
+  {% if not items %}<div class="empty">No pinned files match these filters.</div>{% endif %}
+  <div class="pager">
+    {% if page > 1 %}<a href="{{ url_for('pinned', q=q, year=year, month=month, day=day, media=media, sort=sort_order, page=page-1, page_size=page_size) }}">Previous</a>{% else %}<span class="disabled">Previous</span>{% endif %}
+    <span class="info">Page {{ page }} / {{ pages }} · {{ total }} files</span>
+    {% if page < pages %}<a href="{{ url_for('pinned', q=q, year=year, month=month, day=day, media=media, sort=sort_order, page=page+1, page_size=page_size) }}">Next</a>{% else %}<span class="disabled">Next</span>{% endif %}
   </div>
 
   {# Same modal shell/controls/keybind shape as Watch/Lookup (shared rpv styles).
@@ -147,11 +317,13 @@
             return false;
           }
           const pinned = Boolean(payload.pinned);
-          if (!pinned) {
-            const card = form.closest(".card");
-            if (card) card.remove();
-            rebuildItems();
-          }
+           if (!pinned) {
+             const card = form.closest(".card");
+             if (card) card.remove();
+             rebuildItems();
+             window.location.reload();
+             return false;
+           }
           updateCounts(pinned ? 1 : -1);
           return pinned;
         } finally {
@@ -288,8 +460,8 @@
           updateCounts(-1);
           rebuildItems();
           showToast(payload.message || "Unpinned");
-          if (!items.length) { close(); return; }
-          render();
+          window.location.reload();
+          return;
         } finally {
           unpinBtn.disabled = false;
         }
@@ -333,5 +505,6 @@
       });
     })();
   </script>
+  <script src="{{ url_for('static', filename='pinned_view.js') }}"></script>
 </body>
 </html>

@@ -72,6 +72,696 @@
       "ip": "195.184.76.105",
       "reason": "Recon, same campaign as 195.184.76.226: GET /favicon.ico 404 (2026-09-23)",
       "added": "2026-09-24"
+    },
+    {
+      "ip": "192.253.248.173",
+      "reason": "Credential harvesting: ~200 requests for /.aws/*, /.azure/*, /.env variants, /.claude/*, SSH keys, shell histories (2026-10-06)",
+      "added": "2026-10-06"
+    },
+    {
+      "ip": "164.90.228.79",
+      "reason": "LeakIX scanner: TLS probe + /console, /v2/_catalog, /graphql, /.git/config, /actuator/env, WordPress/Jira/Exchange recon (2026-10-06)",
+      "added": "2026-10-06"
+    },
+    {
+      "ip": "80.66.66.20",
+      "reason": "RDP probe (mstshash cookie) sent to HTTP port; dies at WSGI layer so auto-block cannot catch it (2026-10-06)",
+      "added": "2026-10-06"
+    },
+    {
+      "ip": "147.185.133.93",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-15"
+    },
+    {
+      "ip": "66.132.224.237",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-15"
+    },
+    {
+      "ip": "185.223.235.52",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-15"
+    },
+    {
+      "ip": "81.19.216.72",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-15"
+    },
+    {
+      "ip": "89.21.67.148",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-15"
+    },
+    {
+      "ip": "172.105.128.12",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-15"
+    },
+    {
+      "ip": "165.22.223.218",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-15"
+    },
+    {
+      "ip": "185.247.137.37",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-15"
+    },
+    {
+      "ip": "185.223.235.40",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-17"
+    },
+    {
+      "ip": "184.105.247.194",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-17"
+    },
+    {
+      "ip": "85.217.149.55",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-17"
+    },
+    {
+      "ip": "205.210.31.174",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-17"
+    },
+    {
+      "ip": "193.176.31.227",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-17"
+    },
+    {
+      "ip": "147.185.132.138",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-17"
+    },
+    {
+      "ip": "64.62.156.225",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "64.62.156.222",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "198.235.24.206",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "221.147.201.183",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "85.217.149.9",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "20.168.11.144",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "179.0.125.138",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "189.98.250.225",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "168.228.150.86",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "35.196.132.85",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "35.237.4.214",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "45.79.181.179",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "45.79.207.110",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "91.230.168.240",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "91.230.168.94",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "150.107.36.82",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "66.132.195.93",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "34.77.191.221",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "3.129.187.38",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "167.71.34.179",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "123.160.223.74",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "47.84.103.153",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "207.154.201.108",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "46.101.205.87",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "68.183.79.216",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "81.19.216.89",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "81.19.216.85",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "164.90.188.61",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "134.122.81.68",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "104.248.30.101",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "46.151.178.14",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "205.210.31.218",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "151.245.151.35",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "69.5.169.208",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "69.5.169.230",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "193.124.20.246",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "18.218.118.203",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "86.54.31.38",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "216.218.206.68",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "34.34.153.247",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "45.74.59.194",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "161.35.114.47",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "66.132.186.175",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "198.235.24.83",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "172.236.127.133",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "3.130.168.2",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "157.245.251.29",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "45.198.224.85",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "65.49.20.66",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "198.235.24.50",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "60.52.34.196",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "85.217.149.23",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "185.223.235.38",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "81.19.216.120",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "71.6.146.186",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "66.132.195.124",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "185.247.137.243",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "198.235.24.178",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "209.38.204.173",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "16.5.0.228",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "156.225.1.32",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "64.62.156.97",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "64.62.156.94",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "40.119.44.207",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "209.38.205.0",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "46.101.139.69",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "54.215.157.64",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "81.19.216.111",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "193.176.31.157",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "205.210.31.211",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "198.235.24.84",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "91.196.152.158",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "91.231.89.52",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "189.56.5.178",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "167.94.146.51",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "20.214.203.199",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "187.25.132.60",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "185.216.145.182",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "5.226.140.114",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "31.14.254.93",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "18.116.101.220",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-21"
+    },
+    {
+      "ip": "104.237.188.13",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-22"
+    },
+    {
+      "ip": "191.39.64.41",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-22"
+    },
+    {
+      "ip": "87.236.176.233",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-22"
+    },
+    {
+      "ip": "205.210.31.224",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-22"
+    },
+    {
+      "ip": "192.81.209.134",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-22"
+    },
+    {
+      "ip": "201.79.4.116",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-23"
+    },
+    {
+      "ip": "85.217.149.54",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-23"
+    },
+    {
+      "ip": "193.176.31.242",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-23"
+    },
+    {
+      "ip": "89.21.67.190",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-23"
+    },
+    {
+      "ip": "87.236.176.179",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "85.217.149.5",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "3.131.220.121",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "198.235.24.235",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "89.21.67.173",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "81.19.216.86",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "193.176.31.232",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "147.185.132.69",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "74.82.47.2",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "89.21.67.139",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "185.223.235.21",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "85.217.149.0",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "198.235.24.81",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "205.210.31.148",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "185.191.236.38",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "180.214.237.97",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "91.196.152.230",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "31.184.195.246",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "45.156.129.97",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "45.156.129.96",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "66.228.53.204",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "198.235.24.168",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "85.217.149.25",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "147.185.133.114",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "204.76.203.222",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "204.76.203.214",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "204.76.203.213",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "204.76.203.212",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "204.76.203.221",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-28"
+    },
+    {
+      "ip": "20.163.12.180",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-29"
+    },
+    {
+      "ip": "170.231.236.98",
+      "reason": "Manually blocked from Security page",
+      "added": "2026-10-29"
     }
   ],
   "blocked_cidrs": [

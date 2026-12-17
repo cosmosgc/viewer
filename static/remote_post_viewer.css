@@ -42,9 +42,12 @@
 .rpv-modal-backdrop { position: fixed; inset: 0; background: rgba(6, 10, 18, 0.9); display: none; align-items: center; justify-content: center; z-index: 9999; }
 .rpv-modal-backdrop.open { display: flex; }
 .rpv-modal-shell { width: min(97vw, 1520px); height: 96vh; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 10px; }
+.rpv-modal-shell:fullscreen { width: 100vw; height: 100vh; max-width: none; padding: 12px; box-sizing: border-box; background: rgba(6, 10, 18, 0.98); }
 .rpv-modal-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: #eef4ff; }
 .rpv-modal-controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .rpv-modal-btn { background: rgba(20, 29, 46, 0.9); color: #fff; border: 1px solid #42577f; border-radius: 8px; padding: 8px 11px; cursor: pointer; }
+.rpv-modal-btn.rpv-pin-active { background: #9a5700; border-color: #f5b942; }
+.rpv-modal-btn[hidden] { display: none; }
 .rpv-modal-btn:disabled { opacity: 0.6; cursor: wait; }
 .rpv-modal-body { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); gap: 12px; }
 .rpv-modal-shell.rpv-sidebar-hidden .rpv-modal-body { grid-template-columns: minmax(0, 1fr) 0; }

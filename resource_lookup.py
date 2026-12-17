@@ -8,8 +8,10 @@ import time
 import urllib.request
 import uuid
 from base64 import b64encode
+from contextlib import closing
 from pathlib import Path
 from urllib.error import HTTPError, URLError
+from urllib.parse import quote
 from urllib.parse import urlencode
 from urllib.parse import urlparse
 
@@ -21,6 +23,8 @@ load_env_file()
 
 
 class ReverseSearchService:
+    SUMMARY_VERSION = 3
+
     def __init__(self, result_dir, media_type_for_ext, safe_rel_path, db_path):
         self.result_dir = Path(result_dir).resolve()
         self.media_type_for_ext = media_type_for_ext
@@ -46,6 +50,7 @@ class ReverseSearchService:
         self._last_request_completed_at = None
         self.ui_config = self.load_ui_config()
         self.ensure_lookup_db()
+        self.upgrade_cached_metadata()
 
     def build_auth_headers(self, include_content_type=None):
         headers = {
@@ -227,7 +232,7 @@ class ReverseSearchService:
 
     def ensure_lookup_db(self):
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS reverse_lookup_cache (
@@ -249,6 +254,45 @@ class ReverseSearchService:
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_reverse_lookup_cache_file_name ON reverse_lookup_cache(file_name)"
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS e621_pools (
+                    pool_id INTEGER PRIMARY KEY,
+                    name TEXT NOT NULL DEFAULT '',
+                    category TEXT NOT NULL DEFAULT '',
+                    description TEXT NOT NULL DEFAULT '',
+                    is_active INTEGER,
+                    post_ids_json TEXT NOT NULL DEFAULT '[]',
+                    source TEXT NOT NULL DEFAULT 'scan',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS e621_pool_posts (
+                    pool_id INTEGER NOT NULL,
+                    post_id INTEGER NOT NULL,
+                    rel_path TEXT NOT NULL DEFAULT '',
+                    post_json TEXT NOT NULL DEFAULT '{}',
+                    imported INTEGER NOT NULL DEFAULT 1,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (pool_id, post_id)
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_e621_pool_posts_post_id ON e621_pool_posts(post_id)"
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS e621_pool_pins (
+                    pool_id INTEGER PRIMARY KEY,
+                    pinned_at TEXT NOT NULL
+                )
+                """
             )
             conn.commit()
 
@@ -277,11 +321,104 @@ class ReverseSearchService:
             "summary": summary,
         }
 
+    def normalize_summary(self, resource_payload):
+        existing = resource_payload.get("summary") if isinstance(resource_payload, dict) else {}
+        existing = dict(existing) if isinstance(existing, dict) else {}
+        generated = self.summarize_resource(resource_payload)
+        normalized = dict(existing)
+        for key, value in generated.items():
+            if value is None or value == "" or value == [] or value == {}:
+                continue
+            normalized[key] = value
+        normalized["metadata_version"] = self.SUMMARY_VERSION
+        return normalized
+
+    def upgrade_cached_metadata(self):
+        updated_at = dt.datetime.now().isoformat(timespec="seconds")
+        with self._db_lock, closing(self.db_connect()) as conn:
+            rows = conn.execute(
+                """
+                SELECT rel_path, file_name, fetched_at, source, result_json, summary_json
+                FROM reverse_lookup_cache
+                """
+            ).fetchall()
+            updates = []
+            for row in rows:
+                try:
+                    summary = json.loads(row["summary_json"]) if row["summary_json"] else {}
+                except Exception:
+                    summary = {}
+                try:
+                    summary_version = int(summary.get("metadata_version", 0)) if isinstance(summary, dict) else 0
+                except (TypeError, ValueError):
+                    summary_version = 0
+                try:
+                    result = json.loads(row["result_json"]) if row["result_json"] else {}
+                except Exception:
+                    result = {}
+                source = row["source"] or ""
+                result = result if isinstance(result, dict) else {}
+                raw = result.get("raw")
+                is_fluffle = source == "fluffle" or (
+                    not source and isinstance(raw, dict) and isinstance(raw.get("results"), list)
+                )
+                raw_metadata_version = 0
+                if isinstance(raw, dict):
+                    try:
+                        raw_metadata_version = int(raw.get("e621_post_metadata_version", 0))
+                    except (TypeError, ValueError):
+                        raw_metadata_version = 0
+                needs_raw_conversion = is_fluffle and raw_metadata_version < self.SUMMARY_VERSION
+                if summary_version >= self.SUMMARY_VERSION and not needs_raw_conversion:
+                    continue
+                if needs_raw_conversion:
+                    if not isinstance(raw, dict):
+                        raw = {"results": raw if isinstance(raw, list) else []}
+                    raw.setdefault("e621_post_lookup_attempted", True)
+                    has_e621_hit = any(
+                        isinstance(hit, dict) and str(hit.get("platform") or "").lower() == "e621"
+                        for hit in (raw.get("results") if isinstance(raw.get("results"), list) else [])
+                    )
+                    # Don't upgrade a partial Fluffle-only response: leaving
+                    # its old version makes it eligible for one metadata retry.
+                    if not has_e621_hit or raw.get("e621_post_extended"):
+                        raw["e621_post_metadata_version"] = self.SUMMARY_VERSION
+                    result["raw"] = raw
+                    if not source:
+                        source = "fluffle"
+                payload = {
+                    "file_name": row["file_name"],
+                    "rel_path": row["rel_path"],
+                    "fetched_at": row["fetched_at"] or "",
+                    "source": source,
+                    "result": result,
+                    "summary": summary,
+                }
+                converted = self.normalize_summary(payload)
+                updates.append((
+                    json.dumps(result, ensure_ascii=False),
+                    json.dumps(converted, ensure_ascii=False),
+                    source,
+                    updated_at,
+                    row["rel_path"],
+                ))
+            if updates:
+                conn.executemany(
+                    """
+                    UPDATE reverse_lookup_cache
+                    SET result_json = ?, summary_json = ?, source = ?, updated_at = ?
+                    WHERE rel_path = ?
+                    """,
+                    updates,
+                )
+                conn.commit()
+        return len(updates)
+
     def get_cached_resource_by_rel_path(self, rel_path):
         rel_path = str(rel_path or "").replace("\\", "/").strip()
         if not rel_path:
             return None
-        with self._db_lock, self.db_connect() as conn:
+        with self._db_lock, closing(self.db_connect()) as conn:
             row = conn.execute(
                 """
                 SELECT rel_path, file_name, dir_path, fetched_at, source, result_json, summary_json
@@ -299,12 +436,22 @@ class ReverseSearchService:
         file_name = str(resource_payload.get("file_name") or "").strip()
         if not rel_path or not file_name:
             return False
-        summary = resource_payload.get("summary")
-        if not isinstance(summary, dict):
-            summary = self.summarize_resource(resource_payload)
+        summary = self.normalize_summary(resource_payload)
         result = resource_payload.get("result")
+        source = str(resource_payload.get("source") or "")
+        if isinstance(result, dict):
+            raw = result.get("raw")
+            is_fluffle = source == "fluffle" or (
+                not source and isinstance(raw, dict) and isinstance(raw.get("results"), list)
+            )
+            if is_fluffle and isinstance(raw, dict) and not result.get("error"):
+                raw.setdefault("e621_post_lookup_attempted", True)
+                raw["e621_post_metadata_version"] = self.SUMMARY_VERSION
+                result["raw"] = raw
+                if not source:
+                    source = "fluffle"
         now = dt.datetime.now().isoformat(timespec="seconds")
-        with self._db_lock, self.db_connect() as conn:
+        with self._db_lock, closing(self.db_connect()) as conn:
             conn.execute(
                 """
                 INSERT INTO reverse_lookup_cache (
@@ -325,7 +472,7 @@ class ReverseSearchService:
                     file_name,
                     str(Path(rel_path).parent).replace("\\", "/"),
                     str(resource_payload.get("fetched_at") or ""),
-                    str(resource_payload.get("source") or ""),
+                    source,
                     json.dumps(result, ensure_ascii=False),
                     json.dumps(summary, ensure_ascii=False),
                     str(legacy_cache_path or ""),
@@ -337,9 +484,546 @@ class ReverseSearchService:
         return True
 
     def count_cached_resources(self):
-        with self._db_lock, self.db_connect() as conn:
+        with self._db_lock, closing(self.db_connect()) as conn:
             row = conn.execute("SELECT COUNT(*) AS count FROM reverse_lookup_cache").fetchone()
         return int(row["count"]) if row else 0
+
+    def normalize_pool_ids(self, value):
+        if isinstance(value, (str, int)):
+            value = [value]
+        if not isinstance(value, (list, tuple, set)):
+            return []
+        pool_ids = []
+        for item in value:
+            try:
+                pool_id = int(str(item).strip())
+            except (TypeError, ValueError):
+                continue
+            if pool_id > 0 and pool_id not in pool_ids:
+                pool_ids.append(pool_id)
+        return pool_ids
+
+    def ensure_pool_row(self, conn, pool_id, now):
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO e621_pools
+                (pool_id, name, category, description, is_active, post_ids_json, source, created_at, updated_at)
+            VALUES (?, '', '', '', NULL, '[]', 'scan', ?, ?)
+            """,
+            (pool_id, now, now),
+        )
+
+    def record_imported_post_pools(self, post, rel_path=""):
+        """Store pool membership for a post that now exists in the library."""
+        if not isinstance(post, dict):
+            return 0
+        try:
+            post_id = int(str(post.get("id") or "").strip())
+        except (TypeError, ValueError):
+            return 0
+        pool_ids = self.normalize_pool_ids(post.get("pools") or post.get("pool_ids"))
+        if post_id <= 0 or not pool_ids:
+            return 0
+        rel_path = str(rel_path or "").replace("\\", "/").strip()
+        now = dt.datetime.now().isoformat(timespec="seconds")
+        post_json = json.dumps(post, ensure_ascii=False)
+        with self._db_lock, closing(self.db_connect()) as conn:
+            for pool_id in pool_ids:
+                self.ensure_pool_row(conn, pool_id, now)
+                conn.execute(
+                    """
+                    INSERT INTO e621_pool_posts
+                        (pool_id, post_id, rel_path, post_json, imported, updated_at)
+                    VALUES (?, ?, ?, ?, 1, ?)
+                    ON CONFLICT(pool_id, post_id) DO UPDATE SET
+                        rel_path = excluded.rel_path,
+                        post_json = excluded.post_json,
+                        imported = 1,
+                        updated_at = excluded.updated_at
+                    """,
+                    (pool_id, post_id, rel_path, post_json, now),
+                )
+            conn.commit()
+        return len(pool_ids)
+
+    def upsert_pool_record(self, pool):
+        """Persist pool metadata returned by the e621 pools API."""
+        if not isinstance(pool, dict):
+            return False
+        try:
+            pool_id = int(str(pool.get("id") or pool.get("pool_id") or "").strip())
+        except (TypeError, ValueError):
+            return False
+        if pool_id <= 0:
+            return False
+        name = str(pool.get("name") or "").strip()
+        category = str(pool.get("category") or "").strip()
+        description = str(pool.get("description") or "").strip()
+        is_active = pool.get("is_active")
+        if is_active is not None:
+            is_active = 1 if is_active else 0
+        post_ids = self.normalize_pool_ids(pool.get("post_ids") or [])
+        now = dt.datetime.now().isoformat(timespec="seconds")
+        with self._db_lock, closing(self.db_connect()) as conn:
+            self.ensure_pool_row(conn, pool_id, now)
+            conn.execute(
+                """
+                UPDATE e621_pools SET
+                    name = CASE WHEN ? <> '' THEN ? ELSE name END,
+                    category = CASE WHEN ? <> '' THEN ? ELSE category END,
+                    description = CASE WHEN ? <> '' THEN ? ELSE description END,
+                    is_active = COALESCE(?, is_active),
+                    post_ids_json = CASE WHEN ? THEN ? ELSE post_ids_json END,
+                    source = 'e621_api',
+                    updated_at = ?
+                WHERE pool_id = ?
+                """,
+                (
+                    name, name,
+                    category, category,
+                    description, description,
+                    is_active,
+                    1 if post_ids else 0, json.dumps(post_ids),
+                    now, pool_id,
+                ),
+            )
+            conn.commit()
+        return True
+
+    def scan_imported_pools(self):
+        """Populate pool membership from cached e621 data for imported files only."""
+        now = dt.datetime.now().isoformat(timespec="seconds")
+        scanned_resources = 0
+        imported_posts = 0
+        pool_links = 0
+        skipped = 0
+        seen_posts = set()
+        with self._db_lock, closing(self.db_connect()) as conn:
+            rows = conn.execute(
+                "SELECT rel_path, result_json, summary_json FROM reverse_lookup_cache"
+            ).fetchall()
+            for row in rows:
+                rel_path = str(row["rel_path"] or "").replace("\\", "/").strip()
+                abs_path = self.resolve_media_path(rel_path) if rel_path else None
+                if abs_path is None or not abs_path.is_file():
+                    continue
+                scanned_resources += 1
+                try:
+                    summary = json.loads(row["summary_json"]) if row["summary_json"] else {}
+                except Exception:
+                    summary = {}
+                try:
+                    result = json.loads(row["result_json"]) if row["result_json"] else {}
+                except Exception:
+                    result = {}
+                post = self.extract_post_payload(result)
+                post_id = None
+                for candidate in (summary.get("post_id") if isinstance(summary, dict) else None,
+                                  post.get("id") if isinstance(post, dict) else None):
+                    try:
+                        post_id = int(str(candidate or "").strip())
+                    except (TypeError, ValueError):
+                        post_id = None
+                    if post_id and post_id > 0:
+                        break
+                pool_ids = self.normalize_pool_ids(
+                    (summary.get("pool_ids") if isinstance(summary, dict) else None)
+                    or (post.get("pools") if isinstance(post, dict) else None)
+                    or (post.get("pool_ids") if isinstance(post, dict) else None)
+                )
+                if not post_id or not pool_ids:
+                    skipped += 1
+                    continue
+                imported_posts += 1
+                post_json = json.dumps(post if isinstance(post, dict) and post else {"id": post_id}, ensure_ascii=False)
+                for pool_id in pool_ids:
+                    self.ensure_pool_row(conn, pool_id, now)
+                    conn.execute(
+                        """
+                        INSERT INTO e621_pool_posts
+                            (pool_id, post_id, rel_path, post_json, imported, updated_at)
+                        VALUES (?, ?, ?, ?, 1, ?)
+                        ON CONFLICT(pool_id, post_id) DO UPDATE SET
+                            rel_path = excluded.rel_path,
+                            post_json = excluded.post_json,
+                            imported = 1,
+                            updated_at = excluded.updated_at
+                        """,
+                        (pool_id, post_id, rel_path, post_json, now),
+                    )
+                    pool_links += 1
+                seen_posts.add(post_id)
+            conn.commit()
+            pool_row = conn.execute("SELECT COUNT(*) AS count FROM e621_pools").fetchone()
+        return {
+            "scanned_resources": scanned_resources,
+            "imported_posts": imported_posts,
+            "unique_posts": len(seen_posts),
+            "pool_links": pool_links,
+            "pools": int(pool_row["count"]) if pool_row else 0,
+            "skipped": skipped,
+            "scanned_at": now,
+        }
+
+    def list_local_pools(self, pool_id=None):
+        where = ""
+        params = []
+        if pool_id not in (None, ""):
+            try:
+                pool_id = int(pool_id)
+            except (TypeError, ValueError):
+                return []
+            where = "WHERE p.pool_id = ?"
+            params.append(pool_id)
+        with self._db_lock, closing(self.db_connect()) as conn:
+            rows = conn.execute(
+                f"""
+                SELECT p.pool_id, p.name, p.category, p.description, p.is_active, p.post_ids_json,
+                       COUNT(pp.post_id) AS post_count,
+                       MAX(CASE WHEN pin.pool_id IS NULL THEN 0 ELSE 1 END) AS pinned,
+                       MAX(pin.pinned_at) AS pinned_at
+                FROM e621_pools p
+                LEFT JOIN e621_pool_posts pp ON pp.pool_id = p.pool_id AND pp.imported = 1
+                LEFT JOIN e621_pool_pins pin ON pin.pool_id = p.pool_id
+                {where}
+                GROUP BY p.pool_id
+                ORDER BY pinned DESC, post_count DESC, p.pool_id ASC
+                """,
+                params,
+            ).fetchall()
+        pools = []
+        for row in rows:
+            try:
+                post_ids = json.loads(row["post_ids_json"] or "[]")
+            except Exception:
+                post_ids = []
+            if not isinstance(post_ids, list):
+                post_ids = []
+            post_ids = self.normalize_pool_ids(post_ids)
+            pools.append({
+                "id": row["pool_id"],
+                "name": row["name"] or f"Pool #{row['pool_id']}",
+                "category": row["category"] or "",
+                "description": row["description"] or "",
+                "is_active": None if row["is_active"] is None else bool(row["is_active"]),
+                "post_count": int(row["post_count"] or 0),
+                "total_posts": len(post_ids),
+                "post_ids": post_ids,
+                "pinned": bool(row["pinned"]),
+                "pinned_at": row["pinned_at"] or "",
+            })
+        return pools
+
+    def list_pinned_pool_ids(self):
+        with self._db_lock, closing(self.db_connect()) as conn:
+            rows = conn.execute("SELECT pool_id FROM e621_pool_pins").fetchall()
+        return {int(row["pool_id"]) for row in rows}
+
+    def toggle_pool_pin(self, pool_id):
+        try:
+            pool_id = int(pool_id)
+        except (TypeError, ValueError):
+            return None
+        now = dt.datetime.now().isoformat(timespec="seconds")
+        with self._db_lock, closing(self.db_connect()) as conn:
+            exists = conn.execute(
+                "SELECT 1 FROM e621_pools WHERE pool_id = ?",
+                (pool_id,),
+            ).fetchone()
+            if not exists:
+                return None
+            row = conn.execute(
+                "SELECT 1 FROM e621_pool_pins WHERE pool_id = ?",
+                (pool_id,),
+            ).fetchone()
+            if row:
+                conn.execute("DELETE FROM e621_pool_pins WHERE pool_id = ?", (pool_id,))
+                pinned = False
+            else:
+                conn.execute(
+                    "INSERT INTO e621_pool_pins (pool_id, pinned_at) VALUES (?, ?)",
+                    (pool_id, now),
+                )
+                pinned = True
+            conn.commit()
+        return pinned
+
+    def decorate_local_post(self, post, rel_path, pool_ids, pinned_abs_paths=None):
+        if not isinstance(post, dict):
+            post = {}
+        rel_path = str(rel_path or "").replace("\\", "/").strip()
+        file_name = rel_path.split("/")[-1] if rel_path else ""
+        target_dir = "/".join(rel_path.split("/")[:-1]) if "/" in rel_path else ""
+        abs_path = str((self.result_dir / rel_path).resolve()) if rel_path else ""
+        post["pools"] = pool_ids
+        post["library_state"] = {
+            "imported": True,
+            "target_dir": target_dir,
+            "matching_files": [file_name] if file_name else [],
+            "rel_path": rel_path,
+            "pinned": bool(pinned_abs_paths and abs_path in pinned_abs_paths),
+        }
+        preview_url = ""
+        if rel_path:
+            ext = Path(file_name).suffix.lower()
+            local_url = "/media/" + quote(rel_path)
+            files = post.get("files") if isinstance(post.get("files"), dict) else {}
+            meta = dict(files.get("meta") or {})
+            original = dict(files.get("original") or {})
+            meta.setdefault("ext", ext.lstrip("."))
+            original["url"] = local_url
+            files["meta"] = meta
+            files["original"] = original
+            if self.media_type_for_ext(ext) == "image":
+                preview = dict(files.get("preview") or {})
+                preview["url"] = local_url
+                files["preview"] = preview
+                preview_url = local_url
+            else:
+                preview = files.get("preview") if isinstance(files.get("preview"), dict) else {}
+                preview_url = preview.get("url") or preview.get("webp") or preview.get("jpg") or ""
+            post["files"] = files
+            file_info = post.get("file") if isinstance(post.get("file"), dict) else {}
+            if file_info:
+                file_info = dict(file_info)
+                file_info["url"] = local_url
+                file_info.setdefault("ext", ext.lstrip("."))
+                post["file"] = file_info
+            post["local_file_url"] = local_url
+        post["thumbnail_url"] = preview_url
+        return post
+
+    def list_pool_cards(
+        self,
+        page=1,
+        limit=60,
+        pinned_abs_paths=None,
+        pinned_only=False,
+        q="",
+        category="",
+        active="",
+        imported="",
+        sort="pinned_desc",
+    ):
+        try:
+            page = max(1, int(page))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            limit = max(1, min(500, int(limit)))
+        except (TypeError, ValueError):
+            limit = 60
+        pools = self.list_local_pools()
+        query = str(q or "").strip().lower()
+        if query:
+            pools = [
+                pool for pool in pools
+                if query in pool["name"].lower()
+                or query in str(pool["id"])
+                or query in pool["description"].lower()
+                or query in pool["category"].lower()
+            ]
+        if pinned_only:
+            pools = [pool for pool in pools if pool["pinned"]]
+        category_key = str(category or "").strip().casefold()
+        if category_key:
+            pools = [pool for pool in pools if pool["category"].strip().casefold() == category_key]
+        active_key = str(active or "").strip().lower()
+        if active_key == "active":
+            pools = [pool for pool in pools if pool["is_active"] is True]
+        elif active_key == "inactive":
+            pools = [pool for pool in pools if pool["is_active"] is False]
+        elif active_key == "unknown":
+            pools = [pool for pool in pools if pool["is_active"] is None]
+        imported_key = str(imported or "").strip().lower()
+        if imported_key == "complete":
+            pools = [pool for pool in pools if pool["total_posts"] > 0 and pool["post_count"] >= pool["total_posts"]]
+        elif imported_key == "partial":
+            pools = [pool for pool in pools if 0 < pool["post_count"] < pool["total_posts"]]
+        elif imported_key == "none":
+            pools = [pool for pool in pools if pool["post_count"] == 0]
+        sorters = {
+            "pinned_desc": lambda pool: (
+                pool["pinned"],
+                pool["pinned_at"],
+                pool["post_count"],
+                pool["id"],
+            ),
+            "name_asc": lambda pool: (pool["name"].casefold(), pool["id"]),
+            "name_desc": lambda pool: (pool["name"].casefold(), pool["id"]),
+            "id_asc": lambda pool: pool["id"],
+            "id_desc": lambda pool: pool["id"],
+            "category_asc": lambda pool: (pool["category"].casefold(), pool["name"].casefold(), pool["id"]),
+            "imported_desc": lambda pool: (pool["post_count"], pool["name"].casefold(), pool["id"]),
+            "imported_asc": lambda pool: (pool["post_count"], pool["name"].casefold(), pool["id"]),
+            "total_desc": lambda pool: (pool["total_posts"], pool["name"].casefold(), pool["id"]),
+            "total_asc": lambda pool: (pool["total_posts"], pool["name"].casefold(), pool["id"]),
+        }
+        if sort not in sorters:
+            sort = "pinned_desc"
+        pools.sort(key=sorters[sort], reverse=sort.endswith("_desc"))
+        total = len(pools)
+        pages = max(1, (total + limit - 1) // limit)
+        page = min(page, pages)
+        page_pools = pools[(page - 1) * limit: page * limit]
+        if not page_pools:
+            return {
+                "pools": [],
+                "total": total,
+                "page": page,
+                "pages": pages,
+                "limit": limit,
+            }
+        pool_ids = [pool["id"] for pool in page_pools]
+        placeholders = ",".join("?" for _ in pool_ids)
+        with self._db_lock, closing(self.db_connect()) as conn:
+            post_rows = conn.execute(
+                f"""
+                SELECT pool_id, post_id, rel_path, post_json
+                FROM e621_pool_posts
+                WHERE imported = 1 AND pool_id IN ({placeholders})
+                """,
+                pool_ids,
+            ).fetchall()
+            order_rows = conn.execute(
+                f"""
+                SELECT pool_id, post_ids_json
+                FROM e621_pools
+                WHERE pool_id IN ({placeholders})
+                """,
+                pool_ids,
+            ).fetchall()
+        order_by_pool = {}
+        for row in order_rows:
+            try:
+                post_ids = json.loads(row["post_ids_json"] or "[]")
+            except Exception:
+                post_ids = []
+            if not isinstance(post_ids, list):
+                post_ids = []
+            order_by_pool[row["pool_id"]] = {
+                int(post_id): index
+                for index, post_id in enumerate(post_ids)
+                if str(post_id).isdigit()
+            }
+        grouped = {pool_id: [] for pool_id in pool_ids}
+        for row in post_rows:
+            grouped.setdefault(row["pool_id"], []).append(row)
+        for pool in page_pools:
+            candidates = grouped.get(pool["id"], [])
+            order = order_by_pool.get(pool["id"], {})
+
+            def sort_key(row):
+                post_id = row["post_id"]
+                if post_id in order:
+                    return (0, order[post_id], post_id)
+                try:
+                    post = json.loads(row["post_json"]) if row["post_json"] else {}
+                except Exception:
+                    post = {}
+                created_at = str(post.get("created_at") or "") if isinstance(post, dict) else ""
+                return (1, created_at, post_id)
+
+            chosen = min(candidates, key=sort_key) if candidates else None
+            if chosen is None:
+                pool["thumbnail"] = None
+                pool["thumbnail_post_id"] = None
+                pool["thumbnail_url"] = ""
+                continue
+            try:
+                post = json.loads(chosen["post_json"]) if chosen["post_json"] else {}
+            except Exception:
+                post = {}
+            if not isinstance(post, dict):
+                post = {}
+            post["id"] = chosen["post_id"]
+            post = self.decorate_local_post(
+                post,
+                chosen["rel_path"],
+                [pool["id"]],
+                pinned_abs_paths,
+            )
+            pool["thumbnail"] = post
+            pool["thumbnail_post_id"] = chosen["post_id"]
+            pool["thumbnail_url"] = post.get("thumbnail_url") or ""
+        return {
+            "pools": page_pools,
+            "total": total,
+            "page": page,
+            "pages": pages,
+            "limit": limit,
+        }
+
+    def list_local_pool_posts(self, pool_id=None, page=1, limit=120, pinned_abs_paths=None):
+        try:
+            page = max(1, int(page))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            limit = max(1, min(1000, int(limit)))
+        except (TypeError, ValueError):
+            limit = 120
+        where = "WHERE imported = 1"
+        params = []
+        if pool_id not in (None, "", 0, "0"):
+            try:
+                pool_id = int(pool_id)
+            except (TypeError, ValueError):
+                pool_id = None
+            if pool_id:
+                where += " AND pool_id = ?"
+                params.append(pool_id)
+        with self._db_lock, closing(self.db_connect()) as conn:
+            total_row = conn.execute(
+                f"SELECT COUNT(DISTINCT post_id) AS count FROM e621_pool_posts {where}",
+                params,
+            ).fetchone()
+            total = int(total_row["count"]) if total_row else 0
+            pages = max(1, (total + limit - 1) // limit)
+            page = min(page, pages)
+            rows = conn.execute(
+                f"""
+                SELECT post_id,
+                       MAX(CASE WHEN rel_path <> '' THEN rel_path END) AS rel_path,
+                       MAX(CASE WHEN post_json <> '{{}}' THEN post_json END) AS post_json,
+                       GROUP_CONCAT(DISTINCT pool_id) AS pool_ids
+                FROM e621_pool_posts
+                {where}
+                GROUP BY post_id
+                ORDER BY post_id DESC
+                LIMIT ? OFFSET ?
+                """,
+                [*params, limit, (page - 1) * limit],
+            ).fetchall()
+        posts = []
+        for row in rows:
+            try:
+                post = json.loads(row["post_json"]) if row["post_json"] else {}
+            except Exception:
+                post = {}
+            if not isinstance(post, dict):
+                post = {}
+            post["id"] = row["post_id"]
+            pool_ids = [
+                int(value) for value in str(row["pool_ids"] or "").split(",")
+                if value.strip().isdigit()
+            ]
+            posts.append(
+                self.decorate_local_post(
+                    post,
+                    row["rel_path"],
+                    pool_ids,
+                    pinned_abs_paths,
+                )
+            )
+        return {
+            "posts": posts,
+            "total": total,
+            "page": page,
+            "pages": pages,
+            "limit": limit,
+            "pool_id": pool_id,
+        }
 
     def image_lookup_cache_path(self, image_path):
         return image_path.parent / "data.json"
@@ -414,12 +1098,25 @@ class ReverseSearchService:
         return {}
 
     def extract_post_payload(self, result):
+        raw = result.get("raw") if isinstance(result, dict) else None
+        if isinstance(raw, dict):
+            e621_post = raw.get("e621_post")
+            if isinstance(e621_post, dict):
+                return e621_post
+            if isinstance(raw.get("posts"), dict):
+                return raw["posts"]
+            if raw.get("id") is not None and any(key in raw for key in ("pools", "files", "file")):
+                return raw
         first_hit = self.first_raw_hit(result)
         post_wrapper = first_hit.get("post") if isinstance(first_hit, dict) else None
         if isinstance(post_wrapper, dict):
             nested = post_wrapper.get("posts")
             if isinstance(nested, dict):
                 return nested
+            if post_wrapper.get("id") is not None:
+                return post_wrapper
+        if isinstance(first_hit, dict) and first_hit.get("id") is not None:
+            return first_hit
         return {}
 
     def split_tag_string(self, value):
@@ -439,6 +1136,8 @@ class ReverseSearchService:
             ("general", "tag_string_general"),
             ("meta", "tag_string_meta"),
             ("lore", "tag_string_lore"),
+            ("contributor", "tag_string_contributor"),
+            ("invalid", "tag_string_invalid"),
         ]
         for label, field_name in known_groups:
             tags = self.split_tag_string(post.get(field_name))
@@ -457,9 +1156,73 @@ class ReverseSearchService:
                     groups.append({"label": label, "tags": tags})
             if groups:
                 return groups
+        elif isinstance(grouped_tags, (list, tuple, set)):
+            tags = self.split_tag_string(grouped_tags)
+            if tags:
+                return [{"label": "general", "tags": tags}]
 
         general_tags = self.split_tag_string(post.get("tag_string"))
         return [{"label": "general", "tags": general_tags[:80]}] if general_tags else []
+
+    def summarize_e621_post(self, post, **extra):
+        if not isinstance(post, dict):
+            post = {}
+        file_info = post.get("file") if isinstance(post.get("file"), dict) else {}
+        files = post.get("files") if isinstance(post.get("files"), dict) else {}
+        meta = files.get("meta") if isinstance(files.get("meta"), dict) else {}
+        original = files.get("original") if isinstance(files.get("original"), dict) else {}
+        sample = files.get("sample") if isinstance(files.get("sample"), dict) else {}
+        preview = files.get("preview") if isinstance(files.get("preview"), dict) else {}
+        stats = post.get("stats") if isinstance(post.get("stats"), dict) else {}
+        stats_score = stats.get("score") if isinstance(stats.get("score"), dict) else {}
+        score = post.get("score")
+        score_dict = score if isinstance(score, dict) else {}
+        score_total = score_dict.get("total")
+        if score_total is None:
+            score_total = score if score is not None and not isinstance(score, dict) else stats_score.get("total")
+        tags = post.get("tags")
+        tag_count = post.get("tag_count")
+        if tag_count is None:
+            if isinstance(tags, dict):
+                tag_count = sum(len(self.split_tag_string(value)) for value in tags.values())
+            else:
+                tag_count = len(self.split_tag_string(tags or post.get("tag_string")))
+        source = post.get("source")
+        if source is None:
+            sources = post.get("sources")
+            source = "\n".join(str(value) for value in sources if value) if isinstance(sources, list) else sources
+        pool_ids = post.get("pools") or post.get("pool_ids") or []
+        return {
+            "post_id": post.get("id") or extra.get("post_id"),
+            "pool_ids": pool_ids,
+            "post_url": f"https://e621.net/posts/{post.get('id')}" if post.get("id") else extra.get("post_url"),
+            "up_score": post.get("up_score") if post.get("up_score") is not None else stats_score.get("up"),
+            "down_score": post.get("down_score") if post.get("down_score") is not None else stats_score.get("down"),
+            "score": score_total,
+            "fav_count": post.get("fav_count") if post.get("fav_count") is not None else stats.get("fav_count"),
+            "rating": post.get("rating"),
+            "source_url": source,
+            "file_url": file_info.get("url") or original.get("url") or post.get("file_url"),
+            "sample_url": (
+                sample.get("url") or sample.get("webp") or sample.get("jpg")
+                or post.get("sample_url")
+            ),
+            "preview_file_url": (
+                preview.get("url") or preview.get("webp") or preview.get("jpg")
+                or post.get("preview_file_url")
+            ),
+            "created_at": post.get("created_at"),
+            "updated_at": post.get("updated_at"),
+            "md5": file_info.get("md5") or meta.get("md5") or post.get("md5"),
+            "width": file_info.get("width") or original.get("width") or post.get("image_width"),
+            "height": file_info.get("height") or original.get("height") or post.get("image_height"),
+            "file_ext": file_info.get("ext") or meta.get("ext") or post.get("file_ext"),
+            "file_size": file_info.get("size") or meta.get("size") or post.get("file_size"),
+            "description": post.get("description"),
+            "tag_groups": self.build_tag_groups(post),
+            "tag_count": tag_count,
+            **extra,
+        }
 
     def summarize_resource(self, resource_payload):
         result = resource_payload.get("result") if isinstance(resource_payload, dict) else {}
@@ -484,69 +1247,35 @@ class ReverseSearchService:
             )
             post = raw.get("e621_post") if isinstance(raw.get("e621_post"), dict) else {}
             post_id = post.get("id") or preferred.get("id")
-            summary = {
-                "post_id": post_id,
-                "post_url": (
+            summary = self.summarize_e621_post(
+                post,
+                post_id=post_id,
+                post_url=(
                     f"https://e621.net/posts/{post.get('id')}"
                     if post.get("id")
                     else preferred.get("url")
                 ),
-                "platform": preferred.get("platform"),
-                "match": preferred.get("match"),
-                "distance": preferred.get("distance"),
-                "authors": preferred.get("authors", []),
-                "match_count": len(matches),
-                "matches": matches,
-                "up_score": post.get("up_score"),
-                "down_score": post.get("down_score"),
-                "score": post.get("score"),
-                "fav_count": post.get("fav_count"),
-                "rating": post.get("rating"),
-                "source_url": post.get("source"),
-                "file_url": post.get("file_url"),
-                "sample_url": post.get("sample_url"),
-                "preview_file_url": post.get("preview_file_url"),
-                "created_at": post.get("created_at"),
-                "updated_at": post.get("updated_at"),
-                "md5": post.get("md5"),
-                "width": post.get("image_width"),
-                "height": post.get("image_height"),
-                "file_ext": post.get("file_ext"),
-                "file_size": post.get("file_size"),
-                "description": post.get("description"),
-                "tag_groups": self.build_tag_groups(post),
-                "tag_count": post.get("tag_count"),
-            }
+                platform=preferred.get("platform"),
+                match=preferred.get("match"),
+                distance=preferred.get("distance"),
+                authors=preferred.get("authors", []),
+                match_count=len(matches),
+                matches=matches,
+            )
             return summary
         first_hit = self.first_raw_hit(result)
         post = self.extract_post_payload(result)
-        summary = {
-            "post_id": post.get("id") or first_hit.get("post_id"),
-            "post_url": None,
-            "match_score": round(float(first_hit.get("score", 0)), 2) if first_hit.get("score") is not None else None,
-            "up_score": post.get("up_score"),
-            "down_score": post.get("down_score"),
-            "score": post.get("score"),
-            "fav_count": post.get("fav_count"),
-            "rating": post.get("rating"),
-            "source_url": post.get("source"),
-            "file_url": post.get("file_url"),
-            "sample_url": post.get("sample_url"),
-            "preview_file_url": post.get("preview_file_url"),
-            "created_at": post.get("created_at"),
-            "updated_at": post.get("updated_at"),
-            "md5": post.get("md5"),
-            "width": post.get("image_width"),
-            "height": post.get("image_height"),
-            "file_ext": post.get("file_ext"),
-            "file_size": post.get("file_size"),
-            "description": post.get("description"),
-            "tag_groups": self.build_tag_groups(post),
-            "tag_count": post.get("tag_count"),
-        }
-        if summary["post_id"]:
-            summary["post_url"] = f"https://e621.net/posts/{summary['post_id']}"
-        return summary
+        return self.summarize_e621_post(
+            post,
+            post_id=post.get("id") or first_hit.get("post_id"),
+            post_url=(
+                f"https://e621.net/posts/{post.get('id') or first_hit.get('post_id')}"
+                if post.get("id") or first_hit.get("post_id")
+                else None
+            ),
+            match_score=round(float(first_hit.get("score", 0)), 2)
+            if first_hit.get("score") is not None else None,
+        )
 
     def cached_resource_data(self, image_path):
         rel_path = self.safe_rel_path(image_path)
@@ -577,6 +1306,49 @@ class ReverseSearchService:
             resource["summary"] = self.summarize_resource(resource)
             self.upsert_cached_resource(resource)
         return resource
+
+    def is_usable_cached_resource(self, resource):
+        """Return whether a stored lookup can be reused without a network call.
+
+        The cache predates Fluffle and contains successful ``e621_api`` and
+        ``e621_iqdb`` rows as well as newer ``fluffle`` rows.  Cache validity is
+        determined by the stored result, not by the provider name.  Keeping
+        the provider check here caused old successful rows to show the
+        ``lookup cached`` badge and then be replaced when the modal opened.
+        Failed lookups remain eligible for a retry.
+        """
+        if not isinstance(resource, dict):
+            return False
+        result = resource.get("result")
+        return not (isinstance(result, dict) and result.get("error"))
+
+    def needs_e621_metadata_refresh(self, resource):
+        if not isinstance(resource, dict):
+            return False
+        result = resource.get("result") if isinstance(resource.get("result"), dict) else {}
+        raw = result.get("raw") if isinstance(result.get("raw"), dict) else {}
+        is_fluffle = resource.get("source") == "fluffle" or (
+            not resource.get("source") and isinstance(raw.get("results"), list)
+        )
+        if not is_fluffle:
+            return False
+        try:
+            metadata_version = int(raw.get("e621_post_metadata_version", 0))
+        except (TypeError, ValueError):
+            metadata_version = 0
+        if metadata_version >= self.SUMMARY_VERSION:
+            return False
+        if not raw.get("e621_post_lookup_attempted"):
+            return True
+        hits = raw.get("results") if isinstance(raw.get("results"), list) else []
+        has_e621_hit = any(
+            isinstance(hit, dict) and str(hit.get("platform") or "").lower() == "e621"
+            for hit in hits
+        )
+        # Older cache migrations could mark metadata current even though the
+        # e621 API request had failed (or had never been made). Check the
+        # actual payload so those partial Fluffle-only entries get refreshed.
+        return has_e621_hit and not bool(raw.get("e621_post_extended"))
 
     def build_multipart_body(self, post_data, file_name, file_bytes, content_type):
         boundary = f"----ResourceViewer{uuid.uuid4().hex}"
@@ -753,20 +1525,13 @@ class ReverseSearchService:
 
         resource_key = abs_path.name
         cached_resource = self.cached_resource_data(abs_path)
-        cached_result = cached_resource.get("result", {}) if isinstance(cached_resource, dict) else {}
-        cached_raw = cached_result.get("raw", {}) if isinstance(cached_result, dict) else {}
-        cached_hits = cached_raw.get("results", []) if isinstance(cached_raw, dict) else []
-        has_e621_hit = any(
-            isinstance(hit, dict) and str(hit.get("platform") or "").lower() == "e621"
-            for hit in cached_hits
-        )
-        e621_metadata_ready = not has_e621_hit or bool(cached_raw.get("e621_post_extended"))
         if (
             not force
-            and isinstance(cached_resource, dict)
-            and cached_resource.get("source") == "fluffle"
-            and cached_raw.get("e621_post_lookup_attempted")
-            and e621_metadata_ready
+            and self.is_usable_cached_resource(cached_resource)
+            and (
+                cached_resource.get("source") != "fluffle"
+                or not self.needs_e621_metadata_refresh(cached_resource)
+            )
         ):
             return {
                 "ok": True,

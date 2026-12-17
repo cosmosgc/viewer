@@ -1,0 +1,156 @@
+{% from "_site_nav.html" import site_nav with context %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pinned e621 Pools</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='site_nav.css') }}">
+  <style>
+    body { font-family: Segoe UI, Arial, sans-serif; margin: 20px; background: #f5f6fa; color: #222; }
+    .heading { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
+    .heading h1 { margin:0 0 5px; }
+    .summary, .muted { color:#64748b; font-size:13px; }
+    .subtitle { margin:0 0 14px; color:#64748b; font-size:13px; }
+    .filters { display:flex; flex-wrap:wrap; gap:8px; align-items:end; background:#fff; border:1px solid #dce2ed; padding:12px; border-radius:12px; margin:14px 0; }
+    .field { display:grid; gap:4px; color:#475569; font-size:12px; }
+    input, select, button { padding:8px 10px; border:1px solid #cbd5e1; border-radius:8px; font:inherit; }
+    input[type=search] { min-width:220px; }
+    button { cursor:pointer; background:#172033; color:#fff; border-color:#172033; font-weight:600; }
+    .filters a { padding:8px 10px; color:#334155; text-decoration:none; }
+    .pool-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(265px, 1fr)); gap:14px; }
+    .pool-card { background:#fff; border:1px solid #dce2ed; border-radius:14px; overflow:hidden; display:flex; flex-direction:column; box-shadow:0 1px 2px rgba(15,23,42,.04); }
+    .pool-thumb { display:block; width:100%; aspect-ratio:4/3; background:#e8edf5; overflow:hidden; }
+    .pool-thumb img { width:100%; height:100%; object-fit:contain; display:block; }
+    .pool-thumb-empty { height:100%; display:flex; align-items:center; justify-content:center; color:#94a3b8; font-size:13px; }
+    .pool-body { display:flex; flex:1; flex-direction:column; gap:8px; padding:12px; }
+    .pool-title-row { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+    .pool-title { color:#172033; font-weight:700; font-size:16px; text-decoration:none; }
+    .pool-title:hover { text-decoration:underline; }
+    .badge { border-radius:999px; padding:3px 8px; font-size:11px; font-weight:700; background:#fff7e6; border:1px solid #fcd34d; color:#a85b00; }
+    .pool-meta { color:#64748b; font-size:12px; line-height:1.5; }
+    .pool-description { color:#475569; font-size:12px; line-height:1.4; max-height:4.2em; overflow:hidden; }
+    .pool-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:auto; padding-top:4px; }
+    .pool-actions a, .pool-actions button { display:inline-block; border:1px solid #cbd5e1; border-radius:8px; padding:7px 10px; background:#f8fafc; color:#172033; font-size:12px; font-weight:600; text-decoration:none; }
+    .pool-actions a.primary { background:#172033; border-color:#172033; color:#fff; }
+    .pool-actions form { margin:0; }
+    .pool-actions button { cursor:pointer; }
+    .pager { display:flex; align-items:center; justify-content:center; gap:10px; margin:16px 0; flex-wrap:wrap; }
+    .pager a, .pager span { border:1px solid #d8deeb; background:#fff; border-radius:999px; padding:7px 11px; color:#223; font-size:12px; text-decoration:none; }
+    .pager .disabled { color:#94a3b8; background:#f3f5f9; }
+    .empty { grid-column:1/-1; padding:32px; text-align:center; color:#64748b; background:#fff; border:1px dashed #cbd5e1; border-radius:14px; }
+    @media(max-width:650px) { body { margin:12px; } .filters { display:grid; grid-template-columns:1fr 1fr; } .field, input, select { min-width:0; width:100%; } input[type=search] { grid-column:1/-1; } }
+  </style>
+</head>
+<body>
+  <div class="heading">
+    <h1>Pinned e621 Pools</h1>
+    <span class="summary">{{ total }} matching · {{ pinned_count }} pinned pool(s)</span>
+  </div>
+  <p class="subtitle">Pool pins are separate from pinned post files. Pinned posts: {{ pinned_file_count }}.</p>
+  {{ site_nav() }}
+
+  <form class="filters" method="get" action="{{ url_for('pinned_pools_view') }}">
+    <label class="field">Search pools
+      <input type="search" name="q" value="{{ q }}" placeholder="Name, ID, category, or description">
+    </label>
+    <label class="field">Category
+      <select name="category">
+        <option value="">All categories</option>
+        {% for item in categories %}<option value="{{ item }}" {% if category|lower == item|lower %}selected{% endif %}>{{ item }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="field">Pool status
+      <select name="active">
+        <option value="">Any status</option>
+        <option value="active" {% if active == 'active' %}selected{% endif %}>Active</option>
+        <option value="inactive" {% if active == 'inactive' %}selected{% endif %}>Inactive</option>
+        <option value="unknown" {% if active == 'unknown' %}selected{% endif %}>Unknown</option>
+      </select>
+    </label>
+    <label class="field">Import status
+      <select name="imported">
+        <option value="">Any import status</option>
+        <option value="complete" {% if imported == 'complete' %}selected{% endif %}>All posts imported</option>
+        <option value="partial" {% if imported == 'partial' %}selected{% endif %}>Partially imported</option>
+        <option value="none" {% if imported == 'none' %}selected{% endif %}>No posts imported</option>
+      </select>
+    </label>
+    <label class="field">Sort by
+      <select name="sort">
+        <option value="pinned_desc" {% if sort_order == 'pinned_desc' %}selected{% endif %}>Recently pinned</option>
+        <option value="name_asc" {% if sort_order == 'name_asc' %}selected{% endif %}>Name A–Z</option>
+        <option value="name_desc" {% if sort_order == 'name_desc' %}selected{% endif %}>Name Z–A</option>
+        <option value="id_asc" {% if sort_order == 'id_asc' %}selected{% endif %}>Pool ID ascending</option>
+        <option value="id_desc" {% if sort_order == 'id_desc' %}selected{% endif %}>Pool ID descending</option>
+        <option value="category_asc" {% if sort_order == 'category_asc' %}selected{% endif %}>Category</option>
+        <option value="imported_desc" {% if sort_order == 'imported_desc' %}selected{% endif %}>Most imported posts</option>
+        <option value="imported_asc" {% if sort_order == 'imported_asc' %}selected{% endif %}>Fewest imported posts</option>
+        <option value="total_desc" {% if sort_order == 'total_desc' %}selected{% endif %}>Largest pools</option>
+        <option value="total_asc" {% if sort_order == 'total_asc' %}selected{% endif %}>Smallest pools</option>
+      </select>
+    </label>
+    <label class="field">Per page
+      <select name="page_size">
+        {% for n in [12, 24, 60, 120] %}<option value="{{ n }}" {% if page_size == n %}selected{% endif %}>{{ n }}</option>{% endfor %}
+      </select>
+    </label>
+    <button type="submit">Apply filters</button>
+    <a href="{{ url_for('pinned_pools_view') }}">Reset</a>
+  </form>
+
+  <div class="pager">
+    {% if page > 1 %}
+      <a href="{{ url_for('pinned_pools_view', q=q, category=category, active=active, imported=imported, sort=sort_order, page=page-1, page_size=page_size) }}">Previous</a>
+    {% else %}<span class="disabled">Previous</span>{% endif %}
+    <span class="muted">Page {{ page }} / {{ pages }} · {{ total }} pool(s) · {{ page_size }} per page</span>
+    {% if page < pages %}
+      <a href="{{ url_for('pinned_pools_view', q=q, category=category, active=active, imported=imported, sort=sort_order, page=page+1, page_size=page_size) }}">Next</a>
+    {% else %}<span class="disabled">Next</span>{% endif %}
+  </div>
+
+  <div class="pool-grid">
+    {% for pool in pools %}
+    <article class="pool-card">
+      <a class="pool-thumb" href="{{ url_for('lookup_pool_detail_view', pool_id=pool.id) }}">
+        {% if pool.thumbnail_url %}<img src="{{ pool.thumbnail_url }}" alt="{{ pool.name }}" loading="lazy">
+        {% else %}<div class="pool-thumb-empty">No imported preview</div>{% endif %}
+      </a>
+      <div class="pool-body">
+        <div class="pool-title-row">
+          <a class="pool-title" href="{{ url_for('lookup_pool_detail_view', pool_id=pool.id) }}">{{ pool.name }}</a>
+          <span class="badge">Pinned</span>
+        </div>
+        <div class="pool-meta">
+          Pool #{{ pool.id }} · {{ pool.category or 'Uncategorized' }} ·
+          {{ 'Active' if pool.is_active is sameas true else ('Inactive' if pool.is_active is sameas false else 'Status unknown') }}<br>
+          {{ pool.post_count }} imported / {{ pool.total_posts }} total
+          {% if pool.thumbnail_post_id %} · first imported post #{{ pool.thumbnail_post_id }}{% endif %}
+        </div>
+        {% if pool.description %}<div class="pool-description">{{ pool.description }}</div>{% endif %}
+        <div class="pool-actions">
+          <a class="primary" href="{{ url_for('lookup_pool_detail_view', pool_id=pool.id) }}">Open pool</a>
+          <form method="post" action="{{ url_for('lookup_pools_pin_route') }}">
+            <input type="hidden" name="pool_id" value="{{ pool.id }}">
+            <input type="hidden" name="back" value="{{ request.full_path }}">
+            <button type="submit">Unpin pool</button>
+          </form>
+        </div>
+      </div>
+    </article>
+    {% else %}
+    <div class="empty">{% if pinned_count %}No pinned pools match these filters.{% else %}No pools are pinned yet. Pin a pool from its detail page or the Pools list.{% endif %}</div>
+    {% endfor %}
+  </div>
+
+  <div class="pager">
+    {% if page > 1 %}
+      <a href="{{ url_for('pinned_pools_view', q=q, category=category, active=active, imported=imported, sort=sort_order, page=page-1, page_size=page_size) }}">Previous</a>
+    {% else %}<span class="disabled">Previous</span>{% endif %}
+    <span class="muted">Page {{ page }} / {{ pages }}</span>
+    {% if page < pages %}
+      <a href="{{ url_for('pinned_pools_view', q=q, category=category, active=active, imported=imported, sort=sort_order, page=page+1, page_size=page_size) }}">Next</a>
+    {% else %}<span class="disabled">Next</span>{% endif %}
+  </div>
+</body>
+</html>

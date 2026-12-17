@@ -1,4 +1,5 @@
 {% from "_remote_post_viewer.html" import remote_post_modal %}
+{% from "_site_nav.html" import site_nav with context %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -6,6 +7,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>API Explorer</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='remote_post_viewer.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site_nav.css') }}">
   <style>
     :root {
       --bg: #eef3fb;
@@ -85,16 +87,10 @@
     <div class="topbar">
       <h2 style="margin:0;">API Explorer</h2>
       <span class="badge">e621 JSON</span>
-      <a href="{{ url_for('index') }}">Gallery</a>
-      <a href="{{ url_for('watch_view') }}">Watch</a>
-      <a href="{{ url_for('stats_view') }}">Stats</a>
-      <a href="{{ url_for('security_view') }}">Security</a>
-      <a href="{{ url_for('pinned') }}">Pinned ({{ pinned_count }})</a>
-      <a href="{{ url_for('upload_resources') }}">Upload</a>
-      <a href="{{ url_for('ingest_resources') }}">Ingest Folder ({{ inbox_count }})</a>
       <span class="topbar-note">Result dir: {{ result_dir }}</span>
       <span class="topbar-note">Lookup DB: {{ lookup_db_path }}</span>
     </div>
+    {{ site_nav() }}
 
     {% with msgs = get_flashed_messages() %}
       {% if msgs %}
@@ -108,7 +104,7 @@
       <div class="panel-head">
         <div>
           <h3>Query Builder</h3>
-          <p>Browse JSON endpoints like <code>posts.json</code>, <code>favorites.json</code>, <code>pools.json</code>, and <code>pools/{id}.json</code>.</p>
+          <p>Browse JSON endpoints like <code>posts.json</code>, <code>favorites.json</code>, <code>pools.json</code>, and <code>pools/{id}.json</code>. <a href="{{ url_for('lookup_pools_view') }}">Posts with Pools</a> lists pool relationships from cached lookups.</p>
         </div>
       </div>
       <form method="post" action="{{ url_for('lookup_import_legacy_route') }}" style="margin:0 0 14px;">

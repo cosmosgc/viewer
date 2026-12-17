@@ -149,7 +149,7 @@
     renderPostCard, renderModalMeta, tagPillsMarkup,
   };
 
-  window.createRemotePostViewer = ({ prefix = "rpv", importUrl = "", onStatus = null, onPostsChanged = null } = {}) => {
+  window.createRemotePostViewer = ({ prefix = "rpv", importUrl = "", onStatus = null, onPostsChanged = null, onPin = null } = {}) => {
     const $ = (id) => document.getElementById(id);
     const modal = $(`${prefix}Modal`);
     if (!modal) throw new Error(`RemotePostViewer: missing modal #${prefix}Modal`);
@@ -161,6 +161,8 @@
     const meta = $(`${prefix}Meta`);
     const sidebarToggle = $(`${prefix}SidebarToggle`);
     const importBtn = $(`${prefix}Import`);
+    const pinBtn = $(`${prefix}Pin`);
+    const fullscreenBtn = $(`${prefix}Fullscreen`);
     const openFileBtn = $(`${prefix}OpenFile`);
     const openPostBtn = $(`${prefix}OpenPost`);
     const prevBtn = $(`${prefix}Prev`);
@@ -172,6 +174,9 @@
     let index = 0;
     let open = false;
     let sidebarVisible = true;
+
+    const canPin = typeof onPin === "function";
+    if (pinBtn && !canPin) pinBtn.hidden = true;
 
     const emitStatus = (message, tone = "") => { if (typeof onStatus === "function") onStatus(message, tone); };
     const emitChanged = () => { if (typeof onPostsChanged === "function") onPostsChanged(posts); };
@@ -196,6 +201,12 @@
       if (counter) counter.textContent = `${index + 1} / ${posts.length}`;
       if (meta) meta.innerHTML = renderModalMeta(post);
       if (importBtn) importBtn.textContent = post.library_state && post.library_state.imported ? "Import Again" : "Import To Library";
+      if (pinBtn && canPin) {
+        const state = post.library_state || {};
+        pinBtn.hidden = !state.imported;
+        pinBtn.textContent = state.pinned ? "Unpin Post" : "Pin Post";
+        pinBtn.classList.toggle("rpv-pin-active", Boolean(state.pinned));
+      }
       const fileUrl = postFileUrl(post);
       const type = classifyResourceType(getPostFileExt(post));
       if (fallback) { fallback.style.display = "none"; fallback.innerHTML = ""; }
@@ -242,6 +253,9 @@
       open = false;
       modal.classList.remove("open");
       modal.setAttribute("aria-hidden", "true");
+      if (modal.contains(document.fullscreenElement) && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
       video.pause();
       video.removeAttribute("src");
       if (toast) toast.style.display = "none";
@@ -251,6 +265,19 @@
     const next = () => { if (posts.length) { index = (index + 1) % posts.length; renderModal(); } };
     const openFile = () => { const post = current(); const url = post && postFileUrl(post); if (url) window.open(url, "_blank", "noopener,noreferrer"); };
     const openPost = () => { const post = current(); if (post && post.id) window.open(`https://e621.net/posts/${post.id}`, "_blank", "noopener,noreferrer"); };
+    const toggleFullscreen = async () => {
+      if (document.fullscreenElement) {
+        try { await document.exitFullscreen(); } catch (_) {}
+        return;
+      }
+      const target = video.style.display !== "none" && video.src ? video : shell;
+      if (target && target.requestFullscreen) {
+        try { await target.requestFullscreen(); } catch (_) {}
+      }
+    };
+    const updateFullscreenButton = () => {
+      if (fullscreenBtn) fullscreenBtn.textContent = document.fullscreenElement ? "Exit Fullscreen" : "Fullscreen";
+    };
 
     const setImportBusy = (busy, button, idleLabel) => {
       if (button) {
@@ -332,7 +359,21 @@
     if (sidebarToggle) sidebarToggle.addEventListener("click", () => { sidebarVisible = !sidebarVisible; applySidebarState(); });
     if (openFileBtn) openFileBtn.addEventListener("click", openFile);
     if (openPostBtn) openPostBtn.addEventListener("click", openPost);
+    if (fullscreenBtn) fullscreenBtn.addEventListener("click", toggleFullscreen);
+    document.addEventListener("fullscreenchange", updateFullscreenButton);
     if (importBtn) importBtn.addEventListener("click", () => importCurrent());
+    if (pinBtn && canPin) {
+      pinBtn.addEventListener("click", async () => {
+        const post = current();
+        if (!post) return;
+        pinBtn.disabled = true;
+        try {
+          await onPin(post);
+        } finally {
+          pinBtn.disabled = false;
+        }
+      });
+    }
 
     const keyHandler = (event) => {
       if (!open) return;
@@ -340,6 +381,7 @@
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
       const key = event.key.toLowerCase();
       if (key === "escape") { event.preventDefault(); close(); return; }
+      if (key === "f") { event.preventDefault(); toggleFullscreen(); return; }
       if (key === "arrowleft" || key === "a") { event.preventDefault(); prev(); return; }
       if (key === "arrowright" || key === "d") { event.preventDefault(); next(); return; }
       if (key === "h") { event.preventDefault(); sidebarVisible = !sidebarVisible; applySidebarState(); return; }

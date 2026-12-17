@@ -1,8 +1,10 @@
 <!doctype html>
+{% from "_site_nav.html" import site_nav with context %}
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site_nav.css') }}">
   <title>Upload Resources</title>
   <style>
     body { font-family: Segoe UI, Arial, sans-serif; margin: 20px; background: #f5f6fa; color: #222; }
@@ -18,14 +20,8 @@
 <body>
   <div class="topbar">
     <h2 style="margin:0;">Upload Resources</h2>
-    <a href="{{ url_for('index') }}">Back to Search</a>
-    <a href="{{ url_for('lookup_view') }}">Lookup</a>
-    <a href="{{ url_for('watch_view') }}">Watch</a>
-    <a href="{{ url_for('stats_view') }}">Stats</a>
-    <a href="{{ url_for('security_view') }}">Security</a>
-    <a href="{{ url_for('pinned') }}">Pinned</a>
-    <a href="{{ url_for('ingest_resources') }}">Ingest Folder</a>
   </div>
+  {{ site_nav() }}
 
   {% with msgs = get_flashed_messages() %}
     {% if msgs %}

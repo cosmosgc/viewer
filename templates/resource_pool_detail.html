@@ -1,0 +1,336 @@
+{% from "_remote_post_viewer.html" import remote_post_modal %}
+{% from "_site_nav.html" import site_nav with context %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>e621 Pool #{{ pool_id }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='remote_post_viewer.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site_nav.css') }}">
+  <style>
+    body { font-family: Segoe UI, Arial, sans-serif; margin:20px; background:#f5f6fa; color:#222; }
+    .topbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:16px; }
+    a { color:#1262ff; text-decoration:none; }
+    .status { color:#64748b; margin:12px 0; }
+    .pool-info { background:#fff; border:1px solid #dce2ed; padding:14px; border-radius:12px; margin-bottom:14px; }
+    .pool-info h1 { margin:0 0 6px; font-size:22px; }
+    .pool-actions { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:12px 0; }
+    .pool-actions button { border:0; border-radius:8px; background:#176b42; color:#fff; padding:9px 13px; cursor:pointer; font:inherit; font-weight:600; }
+    .pool-actions button.pool-pin { background:#172033; }
+    .pool-actions button.pool-pin.pinned { background:#a85b00; }
+    .pool-actions button:disabled { opacity:.55; cursor:default; }
+    .pool-counts { color:#64748b; font-size:13px; }
+    #poolDescription { white-space:pre-wrap; }
+    @media(max-width:700px) { body { margin:12px; } }
+  </style>
+</head>
+<body>
+  {{ site_nav() }}
+  <nav class="topbar">
+    <a href="https://e621.net/pools/{{ pool_id }}" target="_blank" rel="noreferrer">Open on e621 ↗</a>
+  </nav>
+  <section class="pool-info">
+    <h1 id="poolName">Pool #{{ pool_id }}</h1>
+    <div id="poolDetails" class="status">Loading pool information…</div>
+    <div id="poolDescription"></div>
+  </section>
+  <div id="poolStatus" class="status" role="status">Loading posts in reading order…</div>
+  <div class="pool-actions">
+    <button id="poolPinButton" class="pool-pin" type="button">Pin pool</button>
+    <button id="importMissingPosts" type="button" disabled>Import missing posts</button>
+    <span id="poolCounts" class="pool-counts"></span>
+  </div>
+  <div id="poolGrid" class="rpv-result-grid"></div>
+
+  {{ remote_post_modal(prefix='pool') }}
+  <script src="{{ url_for('static', filename='remote_post_viewer.js') }}"></script>
+  <script>
+    (() => {
+      const poolId = {{ pool_id|tojson }};
+      const apiUrl = {{ url_for('lookup_api_route')|tojson }};
+      const importUrl = {{ url_for('lookup_import_route')|tojson }};
+      const localUrl = {{ url_for('lookup_pools_local_route')|tojson }};
+      const postPinUrl = {{ url_for('pin_toggle')|tojson }};
+      const poolPinUrl = {{ url_for('lookup_pools_pin_route')|tojson }};
+      const pinnedRelPaths = new Set({{ pinned_rel_paths|tojson }});
+      const grid = document.getElementById("poolGrid");
+      const status = document.getElementById("poolStatus");
+      const counts = document.getElementById("poolCounts");
+      const importMissingButton = document.getElementById("importMissingPosts");
+      const poolPinButton = document.getElementById("poolPinButton");
+      let poolPinned = false;
+      let bulkImporting = false;
+      const updatePoolPinButton = () => {
+        poolPinButton.textContent = poolPinned ? "Unpin pool" : "Pin pool";
+        poolPinButton.classList.toggle("pinned", poolPinned);
+        poolPinButton.setAttribute("aria-pressed", String(poolPinned));
+      };
+      const postRelPath = (post) => {
+        if (!post || typeof post !== "object") return "";
+        const state = post.library_state || {};
+        if (state.rel_path) return String(state.rel_path).replaceAll("\\", "/");
+        const file = Array.isArray(state.matching_files) ? state.matching_files[0] : "";
+        return [state.target_dir, file].filter(Boolean).join("/").replaceAll("\\", "/");
+      };
+      const togglePostPin = async (relPath, button) => {
+        if (button) button.disabled = true;
+        try {
+          const response = await fetch(postPinUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Accept": "application/json" },
+            body: JSON.stringify({ rel_path: relPath }),
+          });
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok || !payload.ok) throw new Error(payload.message || `Request failed (${response.status})`);
+          if (payload.pinned) pinnedRelPaths.add(relPath);
+          else pinnedRelPaths.delete(relPath);
+          const post = viewer.posts.find((item) => postRelPath(item) === relPath);
+          if (post) {
+            post.library_state = { ...(post.library_state || {}), pinned: Boolean(payload.pinned) };
+          }
+          renderPosts();
+          if (viewer.isOpen) viewer.renderModal();
+          status.textContent = payload.message || (payload.pinned ? "Pinned post." : "Unpinned post.");
+        } catch (error) {
+          status.textContent = `Could not update post pin: ${error.message}`;
+          if (button) button.disabled = false;
+        }
+      };
+      const renderPosts = () => {
+        grid.innerHTML = viewer.renderCards();
+        viewer.bindGrid(grid);
+        for (const post of viewer.posts) {
+          const relPath = postRelPath(post);
+          if (!relPath) continue;
+          const card = [...grid.querySelectorAll("[data-post-card-id]")]
+            .find((candidate) => candidate.dataset.postCardId === String(post.id));
+          const actions = card && card.querySelector(".rpv-card-actions");
+          if (!actions) continue;
+          const pinButton = document.createElement("button");
+          pinButton.type = "button";
+          pinButton.className = "rpv-card-btn rpv-secondary";
+          pinButton.textContent = pinnedRelPaths.has(relPath) ? "Unpin post" : "Pin post";
+          pinButton.addEventListener("click", () => togglePostPin(relPath, pinButton));
+          actions.appendChild(pinButton);
+        }
+        const posts = viewer.posts;
+        const imported = posts.filter((post) => post.library_state && post.library_state.imported).length;
+        const missing = posts.length - imported;
+        counts.textContent = `${imported} imported · ${missing} missing · ${posts.length} total`;
+        importMissingButton.disabled = bulkImporting || missing === 0;
+        importMissingButton.textContent = missing ? `Import missing posts (${missing})` : "All posts imported";
+      };
+      const pinCurrentPost = async (post) => {
+        const relPath = postRelPath(post);
+        if (!relPath) {
+          status.textContent = "Import this post before pinning it.";
+          return false;
+        }
+        return togglePostPin(relPath, document.getElementById("poolPin"));
+      };
+      const viewer = window.createRemotePostViewer({
+        prefix: "pool",
+        importUrl,
+        onPin: pinCurrentPost,
+        onStatus(message) { status.textContent = message; },
+        onPostsChanged(posts) {
+          viewer.setPosts(posts);
+          renderPosts();
+        },
+      });
+      const request = async (endpoint, values = {}) => {
+        const response = await fetch(apiUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ endpoint, ...values }),
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || !payload.ok) throw new Error(payload.message || `Request failed (${response.status})`);
+        return payload.data;
+      };
+      const requestLocalPosts = async () => {
+        const response = await fetch(localUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pool_id: String(poolId), page: "1", limit: "1000", include_pools: false }),
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || !payload.ok) throw new Error(payload.message || `Request failed (${response.status})`);
+        return payload;
+      };
+      const encodeRelPath = (value) => String(value || "")
+        .replaceAll("\\", "/")
+        .split("/")
+        .filter(Boolean)
+        .map(encodeURIComponent)
+        .join("/");
+      const localMediaUrl = (post) => {
+        if (post && post.local_file_url) return post.local_file_url;
+        const state = (post && post.library_state) || {};
+        const files = Array.isArray(state.matching_files) ? state.matching_files : [];
+        if (!state.imported || !files.length) return "";
+        const relPath = [state.target_dir, files[0]].filter(Boolean).join("/");
+        return relPath ? "/media/" + encodeRelPath(relPath) : "";
+      };
+      const useLocalMedia = (post) => {
+        const url = localMediaUrl(post);
+        if (!url) return post;
+        post.local_file_url = url;
+        const files = { ...(post.files || {}) };
+        files.original = { ...(files.original || {}), url };
+        if (post.file && typeof post.file === "object") {
+          post.file = { ...post.file, url };
+        }
+        const type = window.RemotePostViewerUtils.classifyResourceType(
+          window.RemotePostViewerUtils.getPostFileExt(post)
+        );
+        if (type.kind === "image" || type.kind === "gif") {
+          files.preview = { ...(files.preview || {}), url };
+        }
+        post.files = files;
+        return post;
+      };
+      (async () => {
+        let localPosts = [];
+        let localPool = null;
+         try {
+           const localPayload = await requestLocalPosts();
+           localPosts = Array.isArray(localPayload.posts) ? localPayload.posts : [];
+           localPool = (Array.isArray(localPayload.pools) ? localPayload.pools : [])
+             .find((pool) => String(pool.id) === String(poolId)) || null;
+           const savedPostOrder = new Map(
+             (localPool && Array.isArray(localPool.post_ids) ? localPool.post_ids : [])
+               .map((id, index) => [String(id), index])
+           );
+           if (savedPostOrder.size) {
+             localPosts.sort((a, b) =>
+               (savedPostOrder.get(String(a.id)) ?? Number.MAX_SAFE_INTEGER) -
+               (savedPostOrder.get(String(b.id)) ?? Number.MAX_SAFE_INTEGER)
+             );
+           }
+           poolPinned = Boolean(localPool && localPool.pinned);
+           updatePoolPinButton();
+        } catch (_) {
+          localPosts = [];
+        }
+        if (localPool) {
+          document.getElementById("poolName").textContent = localPool.name || `Pool #${poolId}`;
+          const total = localPool.total_posts || localPool.post_count || 0;
+          document.getElementById("poolDetails").textContent =
+            `${localPool.category || "Pool"} · ${total} posts · ${localPool.post_count || 0} imported`;
+          document.getElementById("poolDescription").textContent = localPool.description || "";
+        }
+        if (localPosts.length) {
+          viewer.setPosts(localPosts);
+          renderPosts();
+          status.textContent = `${localPosts.length} imported post(s) loaded from the library`;
+        }
+        try {
+          const poolData = await request("pool", { pool_id: String(poolId) });
+          const pool = poolData && (poolData.pool || poolData);
+          if (pool && typeof pool === "object") {
+            document.getElementById("poolName").textContent = pool.name || `Pool #${poolId}`;
+            document.getElementById("poolDetails").textContent =
+              `${pool.category || "Pool"} · ${Array.isArray(pool.post_ids) ? pool.post_ids.length : "?"} posts · ${pool.is_active === false ? "inactive" : "active"}`;
+            document.getElementById("poolDescription").textContent = pool.description || "";
+          }
+
+          const postIds = pool && Array.isArray(pool.post_ids) ? pool.post_ids.map(String) : [];
+          const listing = [];
+          const pageLimit = 320;
+          const maxPages = 100;
+          for (let page = 1; page <= maxPages; page += 1) {
+            const listingData = await request("posts", {
+              tags: `pool:${poolId}`,
+              page: String(page),
+              limit: String(pageLimit),
+            });
+            const pagePosts = Array.isArray(listingData) ? listingData : (listingData.posts || []);
+            listing.push(...pagePosts);
+            if (pagePosts.length < pageLimit || (postIds.length && listing.length >= postIds.length)) break;
+          }
+          const position = new Map(postIds.map((id, index) => [id, index]));
+          const byId = new Map();
+          for (const post of listing) {
+            if (!post || post.id == null) continue;
+            byId.set(String(post.id), post);
+          }
+          // Imported copies win over the online post. Keep live metadata
+          // where the local cache is sparse, but force local media URLs.
+          for (const local of localPosts) {
+            if (!local || local.id == null) continue;
+            const id = String(local.id);
+            const live = byId.get(id);
+            if (!live) {
+              byId.set(id, useLocalMedia(local));
+              continue;
+            }
+            const merged = { ...live, ...local };
+            merged.files = { ...(live.files || {}), ...(local.files || {}) };
+            if (local.file) merged.file = local.file;
+            else if (live.file) merged.file = { ...live.file };
+            merged.library_state = local.library_state || live.library_state;
+            if (!Array.isArray(merged.pools) || !merged.pools.length) merged.pools = live.pools || [];
+            byId.set(id, useLocalMedia(merged));
+          }
+          const posts = [...byId.values()]
+            .map((post) => useLocalMedia(post))
+            .sort(
+              (a, b) => (position.get(String(a.id)) ?? Number.MAX_SAFE_INTEGER) -
+                (position.get(String(b.id)) ?? Number.MAX_SAFE_INTEGER)
+            );
+          viewer.setPosts(posts);
+          renderPosts();
+          const missing = postIds.length ? Math.max(0, postIds.length - posts.length) : 0;
+          status.textContent = `${posts.length} posts in pool #${poolId}${missing ? ` · ${missing} unavailable` : ""}`;
+        } catch (error) {
+          if (localPosts.length) {
+            status.textContent = `e621 unavailable; showing ${localPosts.length} imported post(s) from the library. ${error.message}`;
+          } else {
+            status.textContent = `Could not load this pool: ${error.message}`;
+          }
+        }
+      })();
+
+      poolPinButton.addEventListener("click", async () => {
+        poolPinButton.disabled = true;
+        try {
+          const response = await fetch(poolPinUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Accept": "application/json" },
+            body: JSON.stringify({ pool_id: String(poolId) }),
+          });
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok || !payload.ok) throw new Error(payload.message || `Request failed (${response.status})`);
+          poolPinned = Boolean(payload.pinned);
+          updatePoolPinButton();
+          status.textContent = payload.message || (poolPinned ? "Pinned pool." : "Unpinned pool.");
+        } catch (error) {
+          status.textContent = `Could not update pool pin: ${error.message}`;
+        } finally {
+          poolPinButton.disabled = false;
+        }
+      });
+
+      importMissingButton.addEventListener("click", async () => {
+        const missingPosts = viewer.posts.filter((post) => !(post.library_state && post.library_state.imported));
+        if (!missingPosts.length || !window.confirm(`Import ${missingPosts.length} missing post(s) from this pool?`)) return;
+        let importedCount = 0;
+        let failedCount = 0;
+        bulkImporting = true;
+        importMissingButton.disabled = true;
+        for (let i = 0; i < missingPosts.length; i += 1) {
+          status.textContent = `Importing pool post ${i + 1} of ${missingPosts.length}…`;
+          const succeeded = await viewer.importPost(missingPosts[i].id);
+          if (succeeded) importedCount += 1;
+          else failedCount += 1;
+        }
+        bulkImporting = false;
+        renderPosts();
+        status.textContent = `Bulk import finished: ${importedCount} imported, ${failedCount} failed.`;
+      });
+    })();
+  </script>
+</body>
+</html>

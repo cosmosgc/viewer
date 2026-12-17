@@ -1,10 +1,14 @@
 import datetime as dt
+import json
+import math
 import shutil
 from pathlib import Path
 
 from flask import flash, jsonify, redirect, render_template, request, send_file, url_for
 
-from viewer_context import INBOX_DIR, INBOX_MARKER, PAGE_SIZE, RESULT_DIR, Image
+from viewer_context import APP_DIR, INBOX_DIR, INBOX_MARKER, PAGE_SIZE, RESULT_DIR, Image
+from viewer_compression import CompressionManager
+from viewer_media_info import first_frame_jpeg, media_info
 from viewer_store import (
     apply_sort,
     build_chart_series,
@@ -21,6 +25,39 @@ from viewer_store import (
     selected_base_dir,
 )
 from viewer_support import media_type_for_ext, metadata_datetime_for_file, normalized_upload_name, parse_dt_from_name, unique_path
+
+compression_manager = CompressionManager(RESULT_DIR, APP_DIR / ".compression_review")
+COMPRESSION_IMPORT_SETTINGS_PATH = APP_DIR / "compression_import_settings.json"
+IMPORT_COMPRESSION_DEFAULTS = {
+    "video": {
+        "crf": 35,
+        "codec": "h265",
+        "preset": "slow",
+        "audio_bitrate": "96k",
+    },
+    "image": {
+        "quality": 82,
+        "resize_max_dimension": 2560,
+    },
+    "review": True,
+}
+
+
+def load_compression_import_settings():
+    try:
+        saved = json.loads(COMPRESSION_IMPORT_SETTINGS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        saved = {}
+    if not isinstance(saved, dict):
+        saved = {}
+    return {"auto_compress": bool(saved.get("auto_compress", True))}
+
+
+def save_compression_import_settings(settings):
+    COMPRESSION_IMPORT_SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = COMPRESSION_IMPORT_SETTINGS_PATH.with_suffix(".json.tmp")
+    temp_path.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+    temp_path.replace(COMPRESSION_IMPORT_SETTINGS_PATH)
 
 
 def post_target_dir_for_post(post):
@@ -55,6 +92,57 @@ def post_import_state(post):
     }
 
 
+def current_pinned_rel_paths():
+    paths = set()
+    for abs_path in load_pins():
+        rel_path = safe_rel_path(Path(abs_path))
+        if rel_path:
+            paths.add(rel_path)
+    return sorted(paths)
+
+
+def cache_imported_post_metadata(post, import_state):
+    if not isinstance(post, dict) or not isinstance(import_state, dict) or not import_state.get("imported"):
+        return
+    post_id = post.get("id")
+    target_dir = str(import_state.get("target_dir") or "").replace("\\", "/").strip("/")
+    if not post_id or not target_dir:
+        return
+
+    clean_post = {key: value for key, value in post.items() if key != "library_state"}
+    for file_name in import_state.get("matching_files") or []:
+        rel_path = f"{target_dir}/{file_name}".replace("\\", "/")
+        cached = lookup_service.get_cached_resource_by_rel_path(rel_path)
+        existing_result = cached.get("result") if isinstance(cached, dict) else {}
+        existing_raw = existing_result.get("raw") if isinstance(existing_result, dict) else None
+        existing_summary = cached.get("summary") if isinstance(cached, dict) else {}
+        fresh_tag_groups = lookup_service.build_tag_groups(clean_post)
+        has_full_post = (
+            isinstance(existing_raw, dict)
+            and isinstance(existing_raw.get("e621_post"), dict)
+            and isinstance(existing_summary, dict)
+            and bool(existing_summary.get("post_id"))
+            and (bool(existing_summary.get("tag_groups")) or not fresh_tag_groups)
+        )
+        if has_full_post:
+            continue
+
+        result = dict(existing_result) if isinstance(existing_result, dict) else {}
+        if isinstance(existing_raw, dict) and isinstance(existing_raw.get("results"), list):
+            result["raw"] = {**existing_raw, "e621_post": clean_post}
+        else:
+            result["raw"] = {"e621_post": clean_post}
+        resource_payload = {
+            "file_name": file_name,
+            "rel_path": rel_path,
+            "fetched_at": dt.datetime.now().isoformat(timespec="seconds"),
+            "source": (cached.get("source") if isinstance(cached, dict) else "") or "e621_api",
+            "result": result,
+        }
+        resource_payload["summary"] = lookup_service.summarize_resource(resource_payload)
+        lookup_service.upsert_cached_resource(resource_payload)
+
+
 def register_routes(flask_app):
     # Back-compat wrappers: canonical helpers live at module level above.
     def watch_target_dir_for_post(post):
@@ -62,6 +150,328 @@ def register_routes(flask_app):
 
     def watch_import_state(post):
         return post_import_state(post)
+
+    @flask_app.get("/compression")
+    def compression_view():
+        import viewer_index
+
+        tab = request.args.get("tab", "video").lower()
+        if tab not in {"video", "image"}:
+            tab = "video"
+        q = request.args.get("q", "")
+        sort_order = request.args.get("sort", "size_desc")
+        compression_filter = request.args.get("compression_status", "all").lower()
+        if compression_filter not in {"all", "uncompressed", "compressed"}:
+            compression_filter = "all"
+        extension = request.args.get("ext", "").lower()
+        allowed_extensions = (
+            {".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v"}
+            if tab == "video"
+            else {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
+        )
+        if extension not in allowed_extensions:
+            extension = ""
+
+        def size_filter(value):
+            try:
+                size_mib = float(value)
+                if not math.isfinite(size_mib) or size_mib < 0:
+                    return None
+                return int(min(size_mib, 1_000_000) * 1024 * 1024)
+            except (TypeError, ValueError):
+                return None
+
+        min_size_value = request.args.get("min_size", "")
+        max_size_value = request.args.get("max_size", "")
+        min_size_bytes = size_filter(min_size_value)
+        max_size_bytes = size_filter(max_size_value)
+        if (
+            min_size_bytes is not None
+            and max_size_bytes is not None
+            and min_size_bytes > max_size_bytes
+        ):
+            min_size_bytes, max_size_bytes = max_size_bytes, min_size_bytes
+            min_size_value, max_size_value = max_size_value, min_size_value
+        try:
+            page = max(1, int(request.args.get("page", "1")))
+        except ValueError:
+            page = 1
+        page_size = 60
+        compressed_paths = compression_manager.compressed_paths(tab)
+        items, total, page, pages, sort_order = viewer_index.query_media(
+            q=q,
+            media=tab,
+            page=page,
+            page_size=page_size,
+            sort_order=sort_order,
+            extension=extension,
+            min_size_bytes=min_size_bytes,
+            max_size_bytes=max_size_bytes,
+            compression_paths=compressed_paths,
+            compression_filter=compression_filter,
+        )
+        busy_items = compression_manager.busy_items()
+        pins = load_pins()
+        for item in items:
+            ext = Path(item["rel_path"]).suffix.lower()
+            item["extension"] = ext
+            abs_path = lookup_service.resolve_media_path(item["rel_path"])
+            info = media_info(abs_path, "image") if tab == "image" and abs_path and abs_path.is_file() else {}
+            item["media_info"] = info
+            item["actual_format"] = info.get("format") or ext.lstrip(".").upper()
+            item["supported"] = media_type_for_ext(ext) == "video" if tab == "video" else (
+                ext in {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
+                and item["actual_format"] != "GIF"
+                and not info.get("animated", False)
+            )
+            if info.get("width") and info.get("height"):
+                dimensions = f"{info['width']} × {info['height']}"
+            else:
+                dimensions = "Resolution unavailable"
+            if tab == "video":
+                item["metadata_text"] = "Loading details when preview is near…"
+            else:
+                details = [dimensions, item["actual_format"]]
+                if info.get("animated"):
+                    details.append(f"{info.get('frames', '?')} frames")
+                item["metadata_text"] = " · ".join(details)
+            item["compression_status"] = busy_items.get(item["rel_path"], {}).get("status", "")
+            item["already_compressed"] = item["rel_path"] in compressed_paths
+            item["is_pinned"] = item["abs_path"] in pins
+        jobs = compression_manager.list_jobs(100)
+        for job in jobs:
+            for job_item in job.get("items", []):
+                pinned_path = (RESULT_DIR / Path(job_item.get("rel_path", ""))).resolve()
+                job_item["is_pinned"] = str(pinned_path) in pins
+        return render_template(
+            "resource_compression.html",
+            tab=tab,
+            q=q,
+            compression_filter=compression_filter,
+            sort_order=sort_order,
+            extension=extension,
+            min_size=min_size_value,
+            max_size=max_size_value,
+            items=items,
+            total=total,
+            page=page,
+            pages=pages,
+            jobs=jobs,
+            pinned_count=len(pins),
+            inbox_count=len(list_inbox_candidates()),
+        )
+
+    @flask_app.route("/compression/options", methods=["GET", "POST"])
+    def compression_options_view():
+        if request.method == "POST":
+            enabled = request.form.get("auto_compress") == "on"
+            save_compression_import_settings({"auto_compress": enabled})
+            flash(
+                "Automatic import compression enabled." if enabled
+                else "Automatic import compression disabled."
+            )
+            return redirect(url_for("compression_options_view"))
+        return render_template(
+            "resource_compression_options.html",
+            auto_compress=load_compression_import_settings()["auto_compress"],
+            video_defaults=IMPORT_COMPRESSION_DEFAULTS["video"],
+            image_defaults=IMPORT_COMPRESSION_DEFAULTS["image"],
+            review_before_replace=IMPORT_COMPRESSION_DEFAULTS["review"],
+            pinned_count=len(load_pins()),
+            inbox_count=len(list_inbox_candidates()),
+        )
+
+    @flask_app.get("/compression/jobs")
+    def compression_jobs_route():
+        pins = load_pins()
+        jobs = compression_manager.list_jobs(100)
+        for job in jobs:
+            for job_item in job.get("items", []):
+                pinned_path = (RESULT_DIR / Path(job_item.get("rel_path", ""))).resolve()
+                job_item["is_pinned"] = str(pinned_path) in pins
+        return jsonify({
+            "ok": True,
+            "jobs": jobs,
+            "busy_items": compression_manager.busy_items(),
+        })
+
+    @flask_app.post("/compression/jobs")
+    def compression_start_route():
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({"ok": False, "message": "Invalid request body"}), 400
+        tab = str(data.get("media") or "").lower()
+        if tab not in {"video", "image"}:
+            return jsonify({"ok": False, "message": "Choose video or image compression"}), 400
+        rel_paths = data.get("rel_paths")
+        if not isinstance(rel_paths, list) or not rel_paths:
+            return jsonify({"ok": False, "message": "Select at least one file"}), 400
+        if len(rel_paths) > 100:
+            return jsonify({"ok": False, "message": "Compress up to 100 files per batch"}), 400
+        validated = []
+        already_compressed = compression_manager.compressed_paths(tab)
+        skipped_compressed = []
+        for rel_path in dict.fromkeys(str(value or "").strip() for value in rel_paths):
+            abs_path = lookup_service.resolve_media_path(rel_path)
+            if abs_path is None or not abs_path.is_file():
+                continue
+            normalized_rel_path = str(Path(rel_path)).replace("\\", "/")
+            if normalized_rel_path in already_compressed:
+                skipped_compressed.append(normalized_rel_path)
+                continue
+            ext = abs_path.suffix.lower()
+            if tab == "video" and media_type_for_ext(ext) != "video":
+                continue
+            if tab == "image" and ext not in {".jpg", ".jpeg", ".png", ".webp", ".bmp"}:
+                continue
+            if tab == "image":
+                info = media_info(abs_path, "image")
+                if info.get("format") == "GIF" or info.get("animated"):
+                    continue
+            validated.append(rel_path)
+        if not validated:
+            if skipped_compressed:
+                return jsonify({
+                    "ok": False,
+                    "message": "Selected file(s) are already marked compressed.",
+                    "already_compressed": skipped_compressed,
+                }), 409
+            return jsonify({"ok": False, "message": "No supported files were selected"}), 400
+        try:
+            crf = int(data.get("crf", 35))
+            quality = int(data.get("quality", 82))
+            resize_max_dimension = int(data.get("resize_max_dimension") or 0)
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "message": "Quality settings must be numbers"}), 400
+        if resize_max_dimension and not 128 <= resize_max_dimension <= 20000:
+            return jsonify({"ok": False, "message": "Maximum image dimension must be between 128 and 20000 pixels"}), 400
+        codec = str(data.get("codec") or "h265").lower()
+        preset = str(data.get("preset") or "slow").lower()
+        audio_bitrate = str(data.get("audio_bitrate") or "96k").lower()
+        if codec not in {"h264", "h265"}:
+            return jsonify({"ok": False, "message": "Unsupported video codec"}), 400
+        if preset not in {"fast", "medium", "slow"}:
+            return jsonify({"ok": False, "message": "Unsupported encoding preset"}), 400
+        if audio_bitrate not in {"96k", "128k", "160k", "192k"}:
+            return jsonify({"ok": False, "message": "Unsupported audio bitrate"}), 400
+        review = str(data.get("review", "true")).lower() in {"1", "true", "yes", "on"}
+        job = compression_manager.start_job(
+            validated,
+            media=tab,
+            review=review,
+            crf=crf,
+            quality=quality,
+            codec=codec,
+            preset=preset,
+            audio_bitrate=audio_bitrate,
+            resize_max_dimension=resize_max_dimension,
+        )
+        if not job:
+            busy = compression_manager.busy_items()
+            conflicts = [path for path in validated if path.replace("\\", "/") in busy]
+            return jsonify({
+                "ok": False,
+                "message": "Some selected files are already queued, processing, or waiting for review.",
+                "busy_paths": conflicts,
+            }), 409
+        return jsonify({"ok": True, "job": job}), 202
+
+    @flask_app.get("/compression/jobs/<job_id>")
+    def compression_job_route(job_id):
+        job = compression_manager.get_job(job_id)
+        if not job:
+            return jsonify({"ok": False, "message": "Compression job not found"}), 404
+        return jsonify({"ok": True, "job": job})
+
+    @flask_app.post("/compression/jobs/<job_id>/cancel")
+    def compression_cancel_route(job_id):
+        ok, message = compression_manager.cancel_job(job_id)
+        if not ok:
+            return jsonify({"ok": False, "message": message}), 404
+        return jsonify({
+            "ok": True,
+            "message": message,
+            "job": compression_manager.get_job(job_id),
+        })
+
+    @flask_app.get("/compression/candidate/<job_id>/<item_id>")
+    def compression_candidate_route(job_id, item_id):
+        candidate = compression_manager.candidate_path(job_id, item_id)
+        if candidate is None:
+            return jsonify({"ok": False, "message": "Review candidate not found"}), 404
+        return send_file(candidate, as_attachment=False, conditional=True)
+
+    @flask_app.get("/compression/preview/<path:rel_path>")
+    def compression_preview_route(rel_path):
+        abs_path = lookup_service.resolve_media_path(rel_path)
+        if abs_path is None or not abs_path.is_file():
+            return "Preview not found", 404
+        info = media_info(abs_path, "image")
+        detected_format = str(info.get("format") or "").lower()
+        suffix = abs_path.suffix.lstrip(".").lower()
+        same_format = detected_format == suffix or (
+            detected_format == "jpeg" and suffix in {"jpg", "jpeg"}
+        )
+        if info.get("animated") or not same_format:
+            try:
+                preview = first_frame_jpeg(abs_path)
+            except Exception:
+                return "Preview unavailable", 415
+            return send_file(preview, mimetype="image/jpeg", max_age=3600)
+        return send_file(abs_path, as_attachment=False, conditional=True)
+
+    @flask_app.get("/compression/info/<path:rel_path>")
+    def compression_info_route(rel_path):
+        abs_path = lookup_service.resolve_media_path(rel_path)
+        if abs_path is None or not abs_path.is_file():
+            return jsonify({"ok": False, "message": "Media file not found"}), 404
+        media = media_type_for_ext(abs_path.suffix.lower())
+        if media != "video":
+            return jsonify({"ok": False, "message": "Video metadata is unavailable"}), 400
+        info = media_info(abs_path, "video")
+        return jsonify({"ok": True, "info": info})
+
+    @flask_app.post("/compression/jobs/<job_id>/accept")
+    def compression_accept_route(job_id):
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({"ok": False, "message": "Invalid request body"}), 400
+        job = compression_manager.get_job(job_id)
+        if not job:
+            return jsonify({"ok": False, "message": "Compression job not found"}), 404
+        item_ids = data.get("item_ids")
+        if not isinstance(item_ids, list):
+            item_ids = [item["id"] for item in job["items"] if item.get("status") == "ready"]
+        results = []
+        for item_id in item_ids:
+            ok, message = compression_manager.accept_item(job_id, str(item_id))
+            results.append({"item_id": str(item_id), "ok": ok, "message": message})
+        return jsonify({
+            "ok": all(item["ok"] for item in results) if results else False,
+            "results": results,
+            "job": compression_manager.get_job(job_id),
+        }), 200
+
+    @flask_app.post("/compression/jobs/<job_id>/reject")
+    def compression_reject_route(job_id):
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({"ok": False, "message": "Invalid request body"}), 400
+        job = compression_manager.get_job(job_id)
+        if not job:
+            return jsonify({"ok": False, "message": "Compression job not found"}), 404
+        item_ids = data.get("item_ids")
+        if not isinstance(item_ids, list):
+            item_ids = [item["id"] for item in job["items"] if item.get("status") == "ready"]
+        results = []
+        for item_id in item_ids:
+            ok, message = compression_manager.reject_item(job_id, str(item_id))
+            results.append({"item_id": str(item_id), "ok": ok, "message": message})
+        return jsonify({
+            "ok": all(item["ok"] for item in results) if results else False,
+            "results": results,
+            "job": compression_manager.get_job(job_id),
+        }), 200
 
     @flask_app.route("/")
     def index():
@@ -217,6 +627,142 @@ def register_routes(flask_app):
             reverse_ui_config=lookup_service.ui_config,
             lookup_db_path=str(lookup_service.db_path),
             lookup_cache_count=lookup_service.count_cached_resources(),
+        )
+
+    @flask_app.route("/lookup/pools")
+    def lookup_pools_view():
+        q = request.args.get("q", "").strip()
+        category = request.args.get("category", "").strip()
+        active = request.args.get("active", "").strip().lower()
+        imported = request.args.get("imported", "").strip().lower()
+        sort_order = request.args.get("sort", "pinned_desc").strip().lower()
+        pinned_only = request.args.get("pinned_only", "").lower() in {"1", "true", "yes", "on"}
+        try:
+            page_size = int(request.args.get("page_size", "60"))
+        except (TypeError, ValueError):
+            page_size = 60
+        if page_size not in {12, 24, 60, 120, 240}:
+            page_size = 60
+        try:
+            page = max(1, int(request.args.get("page", "1")))
+        except (TypeError, ValueError):
+            page = 1
+        return render_template(
+            "resource_pools.html",
+            pinned_count=len(load_pins()),
+            pinned_rel_paths=current_pinned_rel_paths(),
+            inbox_count=len(list_inbox_candidates()),
+            result_dir=str(RESULT_DIR),
+            pool_categories=sorted({
+                pool["category"] for pool in lookup_service.list_local_pools() if pool["category"]
+            }, key=str.casefold),
+            q=q,
+            category=category,
+            active=active,
+            imported=imported,
+            sort_order=sort_order,
+            pinned_only=pinned_only,
+            page_size=page_size,
+            page=page,
+        )
+
+    @flask_app.post("/lookup/pools/scan")
+    def lookup_pools_scan_route():
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            data = {}
+        summary = lookup_service.scan_imported_pools()
+        cards = lookup_service.list_pool_cards(
+            page=1,
+            limit=data.get("limit", 60),
+            pinned_abs_paths=load_pins(),
+            q=data.get("q", ""),
+            category=data.get("category", ""),
+            active=data.get("active", ""),
+            imported=data.get("imported", ""),
+            pinned_only=bool(data.get("pinned_only")),
+            sort=data.get("sort", "pinned_desc"),
+        )
+        return jsonify({
+            "ok": True,
+            "scan": summary,
+            **cards,
+        }), 200
+
+    @flask_app.post("/lookup/pools/cards")
+    def lookup_pools_cards_route():
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({"ok": False, "message": "Invalid request body"}), 400
+        cards = lookup_service.list_pool_cards(
+            page=data.get("page", 1),
+            limit=data.get("limit", 60),
+            pinned_abs_paths=load_pins(),
+            pinned_only=bool(data.get("pinned_only")),
+            q=data.get("q", ""),
+            category=data.get("category", ""),
+            active=data.get("active", ""),
+            imported=data.get("imported", ""),
+            sort=data.get("sort", "pinned_desc"),
+        )
+        return jsonify({
+            "ok": True,
+            **cards,
+        }), 200
+
+    @flask_app.post("/lookup/pools/pin")
+    def lookup_pools_pin_route():
+        data = request.get_json(silent=True) or {}
+        pool_id = data.get("pool_id") or request.form.get("pool_id", "")
+        pinned = lookup_service.toggle_pool_pin(pool_id)
+        wants_json = (
+            request.is_json
+            or request.accept_mimetypes.accept_json
+            or request.headers.get("X-Requested-With") == "XMLHttpRequest"
+        )
+        if pinned is None:
+            if wants_json:
+                return jsonify({"ok": False, "message": "Pool not found."}), 404
+            return redirect(request.form.get("back", url_for("lookup_pools_view")))
+        if wants_json:
+            return jsonify({
+                "ok": True,
+                "pinned": pinned,
+                "message": "Pinned pool." if pinned else "Unpinned pool.",
+            }), 200
+        return redirect(request.form.get("back", url_for("lookup_pools_view")))
+
+    @flask_app.post("/lookup/pools/local")
+    def lookup_pools_local_route():
+        data = request.get_json(silent=True) or {}
+        payload = lookup_service.list_local_pool_posts(
+            pool_id=data.get("pool_id"),
+            page=data.get("page", 1),
+            limit=data.get("limit", 320),
+            pinned_abs_paths=load_pins(),
+        )
+        if data.get("include_pools", True):
+            pools = lookup_service.list_local_pools()
+        elif payload.get("pool_id"):
+            pools = lookup_service.list_local_pools(pool_id=payload["pool_id"])
+        else:
+            pools = []
+        return jsonify({
+            "ok": True,
+            "pools": pools,
+            "pinned_rel_paths": current_pinned_rel_paths(),
+            **payload,
+        }), 200
+
+    @flask_app.route("/lookup/pools/<int:pool_id>")
+    def lookup_pool_detail_view(pool_id):
+        return render_template(
+            "resource_pool_detail.html",
+            pool_id=pool_id,
+            pinned_count=len(load_pins()),
+            pinned_rel_paths=current_pinned_rel_paths(),
+            inbox_count=len(list_inbox_candidates()),
+            result_dir=str(RESULT_DIR),
         )
 
     @flask_app.route("/watch")
@@ -395,11 +941,28 @@ def register_routes(flask_app):
             endpoint = str(data.get("endpoint") or "posts").strip().lower()
             if endpoint in {"posts", "favorites"}:
                 listing = (payload.get("data") or {})
-                posts = listing.get("posts") if isinstance(listing, dict) else None
+                if isinstance(listing, list):
+                    posts = listing
+                else:
+                    posts = listing.get("posts") if isinstance(listing, dict) else None
                 if isinstance(posts, list):
                     for post in posts:
-                        if isinstance(post, dict) and "library_state" not in post:
-                            post["library_state"] = post_import_state(post)
+                        if isinstance(post, dict):
+                            import_state = post_import_state(post)
+                            post["library_state"] = import_state
+                            cache_imported_post_metadata(post, import_state)
+            elif endpoint == "pool":
+                pool = payload.get("data")
+                if isinstance(pool, dict):
+                    lookup_service.upsert_pool_record(pool)
+            elif endpoint == "pools":
+                listing = payload.get("data")
+                if isinstance(listing, dict):
+                    listing = listing.get("pools")
+                if isinstance(listing, list):
+                    for pool in listing:
+                        if isinstance(pool, dict):
+                            lookup_service.upsert_pool_record(pool)
         return jsonify(payload), status
 
     @flask_app.post("/lookup/import")
@@ -446,68 +1009,6 @@ def register_routes(flask_app):
             return jsonify({"ok": False, "message": f"Saving file failed: {exc}"}), 500
 
         rel_path = safe_rel_path(target_path)
-        raw_hit = {
-            "post_id": post_id,
-            "score": 100.0,
-            "post": {
-                "posts": {
-                    "id": post.get("id"),
-                    "created_at": post.get("created_at"),
-                    "updated_at": post.get("updated_at"),
-                    "uploader_id": post.get("uploader_id"),
-                    "score": (post.get("score") or {}).get("total") if isinstance(post.get("score"), dict) else post.get("score"),
-                    "up_score": (post.get("score") or {}).get("up") if isinstance(post.get("score"), dict) else None,
-                    "down_score": (post.get("score") or {}).get("down") if isinstance(post.get("score"), dict) else None,
-                    "source": "\n".join(post.get("sources") or []) if isinstance(post.get("sources"), list) else post.get("sources"),
-                    "md5": file_info.get("md5"),
-                    "rating": post.get("rating"),
-                    "image_width": file_info.get("width"),
-                    "image_height": file_info.get("height"),
-                    "tag_string": " ".join((post.get("tags") or {}).get("general") or []) if isinstance(post.get("tags"), dict) else "",
-                    "tag_string_artist": " ".join((post.get("tags") or {}).get("artist") or []) if isinstance(post.get("tags"), dict) else "",
-                    "tag_string_character": " ".join((post.get("tags") or {}).get("character") or []) if isinstance(post.get("tags"), dict) else "",
-                    "tag_string_copyright": " ".join((post.get("tags") or {}).get("copyright") or []) if isinstance(post.get("tags"), dict) else "",
-                    "tag_string_species": " ".join((post.get("tags") or {}).get("species") or []) if isinstance(post.get("tags"), dict) else "",
-                    "tag_string_meta": " ".join((post.get("tags") or {}).get("meta") or []) if isinstance(post.get("tags"), dict) else "",
-                    "tag_string_lore": " ".join((post.get("tags") or {}).get("lore") or []) if isinstance(post.get("tags"), dict) else "",
-                    "fav_count": post.get("fav_count"),
-                    "file_ext": file_info.get("ext"),
-                    "parent_id": (post.get("relationships") or {}).get("parent_id") if isinstance(post.get("relationships"), dict) else None,
-                    "has_active_children": (post.get("relationships") or {}).get("has_active_children") if isinstance(post.get("relationships"), dict) else False,
-                    "change_seq": post.get("change_seq"),
-                    "approver_id": post.get("approver_id"),
-                    "tag_count_general": len(((post.get("tags") or {}).get("general") or [])) if isinstance(post.get("tags"), dict) else 0,
-                    "tag_count_artist": len(((post.get("tags") or {}).get("artist") or [])) if isinstance(post.get("tags"), dict) else 0,
-                    "tag_count_character": len(((post.get("tags") or {}).get("character") or [])) if isinstance(post.get("tags"), dict) else 0,
-                    "tag_count_copyright": len(((post.get("tags") or {}).get("copyright") or [])) if isinstance(post.get("tags"), dict) else 0,
-                    "file_size": file_info.get("size"),
-                    "tag_count_species": len(((post.get("tags") or {}).get("species") or [])) if isinstance(post.get("tags"), dict) else 0,
-                    "comment_count": post.get("comment_count"),
-                    "description": post.get("description"),
-                    "duration": post.get("duration"),
-                    "updated_at": post.get("updated_at"),
-                    "is_deleted": (post.get("flags") or {}).get("deleted") if isinstance(post.get("flags"), dict) else False,
-                    "is_pending": (post.get("flags") or {}).get("pending") if isinstance(post.get("flags"), dict) else False,
-                    "is_flagged": (post.get("flags") or {}).get("flagged") if isinstance(post.get("flags"), dict) else False,
-                    "tag_count": sum(len(v or []) for v in (post.get("tags") or {}).values()) if isinstance(post.get("tags"), dict) else 0,
-                    "tag_count_meta": len(((post.get("tags") or {}).get("meta") or [])) if isinstance(post.get("tags"), dict) else 0,
-                    "tag_count_invalid": len(((post.get("tags") or {}).get("invalid") or [])) if isinstance(post.get("tags"), dict) else 0,
-                    "tag_count_lore": len(((post.get("tags") or {}).get("lore") or [])) if isinstance(post.get("tags"), dict) else 0,
-                    "bit_flags": 0,
-                    "has_children": (post.get("relationships") or {}).get("has_children") if isinstance(post.get("relationships"), dict) else False,
-                    "tag_count_contributor": len(((post.get("tags") or {}).get("contributor") or [])) if isinstance(post.get("tags"), dict) else 0,
-                    "video_samples": (((post.get("sample") or {}).get("alternates") or {}).get("samples")) if isinstance(post.get("sample"), dict) else {},
-                    "has_sample": (post.get("sample") or {}).get("has") if isinstance(post.get("sample"), dict) else False,
-                    "has_visible_children": (post.get("relationships") or {}).get("has_active_children") if isinstance(post.get("relationships"), dict) else False,
-                    "children_ids": (post.get("relationships") or {}).get("children") if isinstance(post.get("relationships"), dict) else [],
-                    "pool_ids": post.get("pools") or [],
-                    "is_favorited": post.get("is_favorited"),
-                    "file_url": file_info.get("url"),
-                    "sample_url": (post.get("sample") or {}).get("url") if isinstance(post.get("sample"), dict) else None,
-                    "preview_file_url": (post.get("preview") or {}).get("url") if isinstance(post.get("preview"), dict) else None,
-                }
-            }
-        }
         resource_payload = {
             "file_name": target_path.name,
             "rel_path": rel_path,
@@ -517,23 +1018,52 @@ def register_routes(flask_app):
                 "http_status": 200,
                 "match_count": 1,
                 "result_urls": [f"https://e621.net/posts/{post_id}"] if post_id else [],
-                "raw": [raw_hit],
+                "raw": {"e621_post": post},
             },
         }
         resource_payload["summary"] = lookup_service.summarize_resource(resource_payload)
         lookup_service.upsert_cached_resource(resource_payload)
+        lookup_service.record_imported_post_pools(post, rel_path)
         try:
             __import__("viewer_index").upsert_path(target_path)
         except Exception:
             pass
 
+        compression_job = None
+        auto_compress = load_compression_import_settings()["auto_compress"]
+        imported_media = media_type_for_ext(ext)
+        if auto_compress and imported_media in {"image", "video"}:
+            can_compress = imported_media == "video"
+            if imported_media == "image" and ext in {".jpg", ".jpeg", ".png", ".webp", ".bmp"}:
+                try:
+                    image_details = media_info(target_path, "image")
+                    can_compress = not image_details.get("animated", False) and image_details.get("format") != "GIF"
+                except Exception:
+                    can_compress = False
+            if can_compress:
+                try:
+                    compression_options = IMPORT_COMPRESSION_DEFAULTS["video"] if imported_media == "video" else IMPORT_COMPRESSION_DEFAULTS["image"]
+                    compression_job = compression_manager.start_job(
+                        [rel_path],
+                        media=imported_media,
+                        review=IMPORT_COMPRESSION_DEFAULTS["review"],
+                        **compression_options,
+                    )
+                except Exception:
+                    compression_job = None
+
+        message = "Imported into library"
+        if compression_job:
+            message += "; compression queued for review"
         return jsonify({
             "ok": True,
-            "message": "Imported into library",
+            "message": message,
             "rel_path": rel_path,
             "abs_path": str(target_path),
             "post_id": post_id,
             "created_at": created_at.isoformat(sep=" "),
+            "compression_job_id": compression_job.get("id") if compression_job else None,
+            "compression_queued": bool(compression_job),
         }), 200
 
     @flask_app.post("/lookup/import-legacy")
@@ -648,6 +1178,61 @@ def register_routes(flask_app):
         flash(f"Ingest complete. Moved: {moved}. Failed: {failed}. Skipped: {skipped}.")
         return redirect(url_for("ingest_resources"))
 
+    @flask_app.route("/pinned/pools")
+    def pinned_pools_view():
+        q = request.args.get("q", "").strip()
+        category = request.args.get("category", "").strip()
+        active = request.args.get("active", "").strip().lower()
+        imported = request.args.get("imported", "").strip().lower()
+        sort_order = request.args.get("sort", "pinned_desc").strip().lower()
+        try:
+            page_size = max(12, min(120, int(request.args.get("page_size", "60"))))
+        except (TypeError, ValueError):
+            page_size = 60
+        if page_size not in {12, 24, 60, 120}:
+            page_size = 60
+        try:
+            page = max(1, int(request.args.get("page", "1")))
+        except (TypeError, ValueError):
+            page = 1
+
+        local_pools = lookup_service.list_local_pools()
+        categories = sorted({
+            pool["category"] for pool in local_pools if pool["category"]
+        }, key=str.casefold)
+        result = lookup_service.list_pool_cards(
+            page=page,
+            limit=page_size,
+            pinned_abs_paths=load_pins(),
+            pinned_only=True,
+            q=q,
+            category=category,
+            active=active,
+            imported=imported,
+            sort=sort_order,
+        )
+        sort_order = sort_order if sort_order in {
+            "pinned_desc", "name_asc", "name_desc", "id_asc", "id_desc",
+            "category_asc", "imported_desc", "imported_asc", "total_desc", "total_asc",
+        } else "pinned_desc"
+        return render_template(
+            "resource_pinned_pools.html",
+            pools=result["pools"],
+            total=result["total"],
+            page=result["page"],
+            pages=result["pages"],
+            page_size=result["limit"],
+            q=q,
+            category=category,
+            categories=categories,
+            active=active,
+            imported=imported,
+            sort_order=sort_order,
+            pinned_count=len(lookup_service.list_pinned_pool_ids()),
+            pinned_file_count=len(load_pins()),
+            inbox_count=len(list_inbox_candidates()),
+        )
+
     @flask_app.route("/pinned")
     def pinned():
         pins = load_pins()
@@ -685,21 +1270,98 @@ def register_routes(flask_app):
                     "size_bytes": stat.st_size,
                 }
             )
-        pinned_items.sort(key=lambda x: x["sort_ts"], reverse=True)
+        years = sorted({item["year"] for item in pinned_items if item["year"]}, reverse=True)
+        months_by_year = {}
+        days_by_ym = {}
         for item in pinned_items:
+            if item["year"] and item["month"]:
+                months_by_year.setdefault(item["year"], set()).add(item["month"])
+            if item["year"] and item["month"] and item["day"]:
+                days_by_ym.setdefault(f"{item['year']}-{item['month']}", set()).add(item["day"])
+        months_by_year = {
+            year: sorted(months)
+            for year, months in months_by_year.items()
+        }
+        days_by_ym = {
+            key: sorted(days)
+            for key, days in days_by_ym.items()
+        }
+
+        q = request.args.get("q", "").strip()
+        year = request.args.get("year", "")
+        month = request.args.get("month", "")
+        day = request.args.get("day", "")
+        media = request.args.get("media", "all").lower()
+        if media not in {"all", "image", "video"}:
+            media = "all"
+        sort_order = request.args.get("sort", "date_desc")
+        try:
+            page_size = max(1, min(int(request.args.get("page_size", str(PAGE_SIZE))), 500))
+        except (TypeError, ValueError):
+            page_size = PAGE_SIZE
+        try:
+            page = max(1, int(request.args.get("page", "1")))
+        except (TypeError, ValueError):
+            page = 1
+
+        filtered_items = []
+        query_lower = q.lower()
+        for item in pinned_items:
+            if year and item["year"] != year:
+                continue
+            if month and item["month"] != month:
+                continue
+            if day and item["day"] != day:
+                continue
+            if media != "all" and item["kind"] != media:
+                continue
+            if query_lower and query_lower not in item["name"].lower() and query_lower not in item["rel_path"].lower():
+                continue
+            filtered_items.append(item)
+        sort_order = apply_sort(filtered_items, sort_order)
+        page_items, total, page, pages = paginate(filtered_items, page, page_size)
+        for item in page_items:
+            item["size_label"] = f"{item['size_bytes'] / (1024 * 1024):.1f} MiB"
+        for item in page_items:
             item["is_pinned"] = True
+        pinned_pool_cards = lookup_service.list_pool_cards(
+            page=1,
+            limit=24,
+            pinned_abs_paths=pins,
+            pinned_only=True,
+        )["pools"]
         return render_template(
             "resource_pinned.html",
-            items=pinned_items,
-            total=len(pinned_items),
+            items=page_items,
+            total=total,
             pinned_count=len(pins),
+            pinned_pools=pinned_pool_cards,
             inbox_count=len(list_inbox_candidates()),
+            q=q,
+            year=year,
+            month=month,
+            day=day,
+            media=media,
+            sort_order=sort_order,
+            page_size=page_size,
+            page=page,
+            pages=pages,
+            years=years,
+            months_by_year=months_by_year,
+            days_by_ym=days_by_ym,
         )
 
     @flask_app.post("/pin")
     def pin_toggle():
         data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            data = {}
         abs_path = data.get("abs_path") or request.form.get("abs_path", "")
+        rel_path = data.get("rel_path")
+        if not abs_path and rel_path:
+            resolved_path = lookup_service.resolve_media_path(str(rel_path))
+            if resolved_path is not None and resolved_path.is_file():
+                abs_path = str(resolved_path)
         back = data.get("back") or request.form.get("back", url_for("index"))
         if not abs_path:
             if request.accept_mimetypes.accept_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
@@ -718,7 +1380,7 @@ def register_routes(flask_app):
             result = {"ok": True, "message": "Pinned file.", "pinned": True, "abs_path": abs_path}
         save_pins(pins)
 
-        if request.accept_mimetypes.accept_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
+        if request.is_json or request.accept_mimetypes.accept_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
             return jsonify(result), 200
         return redirect(back)
 

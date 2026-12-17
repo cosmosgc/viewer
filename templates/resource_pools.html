@@ -1,0 +1,476 @@
+{% from "_site_nav.html" import site_nav with context %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>e621 Pools</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='site_nav.css') }}">
+  <style>
+    body { font-family: Segoe UI, Arial, sans-serif; margin: 20px; background: #f5f6fa; color: #222; }
+    .heading { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
+    .heading h1 { margin:0 0 14px; }
+    .summary, .status { color:#64748b; font-size:13px; }
+    .pool-controls { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:0 0 12px; }
+    .pool-controls button { border:0; border-radius:8px; padding:9px 13px; cursor:pointer; font:inherit; font-weight:600; }
+    .pool-controls button.primary { background:#176b42; color:#fff; }
+    .pool-controls button.secondary { background:#e8edf7; color:#172033; }
+    .pool-controls button:disabled { opacity:.55; cursor:default; }
+    .pool-filters { display:flex; gap:8px; align-items:end; flex-wrap:wrap; background:#fff; border:1px solid #dce2ed; border-radius:12px; padding:12px; margin:0 0 12px; }
+    .pool-filters .field { display:grid; gap:4px; color:#475569; font-size:12px; }
+    .pool-filters input, .pool-filters select { padding:8px 10px; border:1px solid #cbd5e1; border-radius:8px; font:inherit; }
+    .pool-filters input[type="search"] { min-width:220px; }
+    .pool-filters button, .pool-view-options button { border:0; border-radius:8px; background:#172033; color:#fff; padding:8px 12px; cursor:pointer; font:inherit; font-weight:600; }
+    .pool-filters a { color:#334155; padding:8px; text-decoration:none; }
+    .pool-filter { display:flex; align-items:center; gap:6px; font-size:13px; color:#475569; }
+    .pool-view-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); gap:10px; align-items:end; padding:12px; margin:0 0 14px; background:linear-gradient(180deg,#f7faff 0%,#edf4ff 100%); border:1px solid #d8e6fb; border-radius:14px; }
+    .pool-view-options .field { display:grid; gap:5px; color:#516173; font-size:12px; }
+    .pool-view-options select { padding:7px 8px; border:1px solid #cbd5e1; border-radius:7px; font:inherit; }
+    .pool-view-options .toggle { display:flex; gap:6px; align-items:center; color:#516173; font-size:12px; }
+    .pool-grid { --pool-min-card:250px; --pool-gap:14px; display:grid; grid-template-columns:repeat(auto-fill,minmax(var(--pool-min-card),1fr)); gap:var(--pool-gap); }
+    .pool-grid.pool-columns-2 { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .pool-grid.pool-columns-3 { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    .pool-grid.pool-columns-4 { grid-template-columns:repeat(4,minmax(0,1fr)); }
+    .pool-grid.pool-columns-5 { grid-template-columns:repeat(5,minmax(0,1fr)); }
+    .pool-grid.pool-columns-6 { grid-template-columns:repeat(6,minmax(0,1fr)); }
+    .pool-grid.pool-density-compact { --pool-gap:8px; --pool-min-card:210px; }
+    .pool-grid.pool-density-compact .pool-card-body { padding:8px; gap:4px; }
+    .pool-grid.pool-density-cozy { --pool-gap:18px; --pool-min-card:280px; }
+    .pool-grid.pool-density-cozy .pool-card-body { padding:16px; gap:9px; }
+    .pool-grid.pool-ratio-square .pool-thumb { aspect-ratio:1 / 1; }
+    .pool-grid.pool-ratio-wide .pool-thumb { aspect-ratio:16 / 10; }
+    .pool-grid.pool-cover .pool-thumb img { object-fit:cover; }
+    .pool-grid.pool-hide-details .pool-card-meta, .pool-grid.pool-hide-description .pool-desc { display:none; }
+    .pool-card { background:#fff; border:1px solid #dce2ed; border-radius:14px; overflow:hidden; display:flex; flex-direction:column; box-shadow:0 1px 2px rgba(15,23,42,.04); }
+    .pool-card.pool-pinned { border-color:#f59e0b; box-shadow:0 0 0 2px rgba(245,158,11,.14); }
+    .pool-thumb { display:block; width:100%; aspect-ratio:4 / 3; background:#e8edf5; overflow:hidden; }
+    .pool-thumb img { width:100%; height:100%; object-fit:cover; display:block; }
+    .pool-thumb-empty { width:100%; height:100%; display:flex; align-items:center; justify-content:center; color:#94a3b8; font-size:13px; background:#eef2f7; }
+    .pool-card-body { padding:12px; display:flex; flex-direction:column; gap:6px; flex:1; }
+    .pool-card-title { display:flex; align-items:center; gap:8px; font-size:16px; font-weight:700; min-width:0; }
+    .pool-card-title a { color:#172033; text-decoration:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .pool-card-title a:hover { text-decoration:underline; }
+    .pool-pin-badge { background:#fff7e6; color:#b45309; border:1px solid #fcd34d; border-radius:999px; padding:2px 7px; font-size:11px; font-weight:700; }
+    .pool-card-meta { color:#64748b; font-size:12px; }
+    .pool-desc { color:#475569; font-size:12px; line-height:1.4; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+    .pool-card-actions { display:flex; gap:6px; flex-wrap:wrap; margin-top:auto; padding-top:8px; }
+    .pool-btn { display:inline-block; border:1px solid #cbd5e1; background:#f8fafc; color:#172033; border-radius:8px; padding:7px 10px; font:inherit; font-size:12px; font-weight:600; text-decoration:none; cursor:pointer; }
+    .pool-btn:hover { background:#eef2f7; }
+    .pool-btn.primary { background:#172033; border-color:#172033; color:#fff; }
+    .pool-btn.primary:hover { background:#0f172a; }
+    .pool-btn:disabled { opacity:.55; cursor:default; }
+    .pool-pagination { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:12px 0 14px; }
+    .pool-pagination button { border:0; border-radius:8px; background:#172033; color:white; padding:8px 12px; cursor:pointer; }
+    .pool-pagination button:disabled { opacity:.45; cursor:default; }
+    .pool-empty { grid-column:1 / -1; padding:30px; text-align:center; background:#fff; border:1px dashed #cbd5e1; border-radius:14px; color:#64748b; }
+    @media(max-width:760px) { .pool-grid.pool-columns-2, .pool-grid.pool-columns-3, .pool-grid.pool-columns-4, .pool-grid.pool-columns-5, .pool-grid.pool-columns-6 { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+    @media(max-width:600px) { body { margin:12px; } .pool-filters { display:grid; grid-template-columns:1fr 1fr; } .pool-filters .field, .pool-filters input, .pool-filters select { min-width:0; width:100%; } .pool-filters .field:first-child { grid-column:1/-1; } .pool-grid, .pool-grid.pool-columns-2, .pool-grid.pool-columns-3, .pool-grid.pool-columns-4, .pool-grid.pool-columns-5, .pool-grid.pool-columns-6 { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+  <div class="heading">
+    <h1>e621 Pools</h1>
+    <span class="summary">One card per pool, using its first imported post as the thumbnail</span>
+  </div>
+  {{ site_nav() }}
+  <div class="pool-controls">
+    <button id="scanPools" class="primary" type="button">Scan imported posts</button>
+  </div>
+  <form id="poolFilters" class="pool-filters" method="get" action="{{ url_for('lookup_pools_view') }}">
+    <label class="field">Search pools
+      <input id="poolSearch" name="q" type="search" value="{{ q }}" placeholder="Name, ID, category, or description">
+    </label>
+    <label class="field">Category
+      <select id="poolCategory" name="category">
+        <option value="">All categories</option>
+        {% for item in pool_categories %}<option value="{{ item }}" {% if category|lower == item|lower %}selected{% endif %}>{{ item }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="field">Pool status
+      <select id="poolActive" name="active">
+        <option value="">Any status</option>
+        <option value="active" {% if active == 'active' %}selected{% endif %}>Active</option>
+        <option value="inactive" {% if active == 'inactive' %}selected{% endif %}>Inactive</option>
+        <option value="unknown" {% if active == 'unknown' %}selected{% endif %}>Unknown</option>
+      </select>
+    </label>
+    <label class="field">Import status
+      <select id="poolImported" name="imported">
+        <option value="">Any import status</option>
+        <option value="complete" {% if imported == 'complete' %}selected{% endif %}>All posts imported</option>
+        <option value="partial" {% if imported == 'partial' %}selected{% endif %}>Partially imported</option>
+        <option value="none" {% if imported == 'none' %}selected{% endif %}>No posts imported</option>
+      </select>
+    </label>
+    <label class="field">Order by
+      <select id="poolSort" name="sort">
+        <option value="pinned_desc" {% if sort_order == 'pinned_desc' %}selected{% endif %}>Pinned first · imported count</option>
+        <option value="name_asc" {% if sort_order == 'name_asc' %}selected{% endif %}>Name A–Z</option>
+        <option value="name_desc" {% if sort_order == 'name_desc' %}selected{% endif %}>Name Z–A</option>
+        <option value="id_asc" {% if sort_order == 'id_asc' %}selected{% endif %}>Pool ID ascending</option>
+        <option value="id_desc" {% if sort_order == 'id_desc' %}selected{% endif %}>Pool ID descending</option>
+        <option value="category_asc" {% if sort_order == 'category_asc' %}selected{% endif %}>Category</option>
+        <option value="imported_desc" {% if sort_order == 'imported_desc' %}selected{% endif %}>Most imported posts</option>
+        <option value="imported_asc" {% if sort_order == 'imported_asc' %}selected{% endif %}>Fewest imported posts</option>
+        <option value="total_desc" {% if sort_order == 'total_desc' %}selected{% endif %}>Largest pool</option>
+        <option value="total_asc" {% if sort_order == 'total_asc' %}selected{% endif %}>Smallest pool</option>
+      </select>
+    </label>
+    <label class="field">Items per page
+      <select id="poolPageSize" name="page_size">
+        {% for n in [12, 24, 60, 120, 240] %}<option value="{{ n }}" {% if page_size == n %}selected{% endif %}>{{ n }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="pool-filter"><input id="pinnedOnly" name="pinned_only" type="checkbox" value="1" {% if pinned_only %}checked{% endif %}> Pinned only</label>
+    <button id="applyPoolFilters" type="submit">Apply filters</button>
+    <a href="{{ url_for('lookup_pools_view') }}">Reset</a>
+  </form>
+  <div class="pool-view-options" aria-label="Pool view tools">
+    <label class="field">Columns
+      <select id="viewColumns"><option value="auto">Auto</option>{% for n in [2,3,4,5,6] %}<option value="{{ n }}">{{ n }}</option>{% endfor %}</select>
+    </label>
+    <label class="field">Preview fit
+      <select id="viewPreviewFit"><option value="contain">Contain</option><option value="cover">Cover</option></select>
+    </label>
+    <label class="field">Preview ratio
+      <select id="viewPreviewRatio"><option value="classic">Classic 4:3</option><option value="square">Square</option><option value="wide">Wide</option></select>
+    </label>
+    <label class="field">Card density
+      <select id="viewDensity"><option value="default">Default</option><option value="compact">Compact</option><option value="cozy">Cozy</option></select>
+    </label>
+    <label class="toggle"><input id="viewShowDetails" type="checkbox" checked> Show pool details</label>
+    <label class="toggle"><input id="viewShowDescription" type="checkbox" checked> Show description</label>
+    <button id="resetViewBtn" type="button">Reset view</button>
+  </div>
+  <div id="poolStatus" class="status" role="status">Loading pools…</div>
+  <div class="pool-pagination">
+    <button id="previousPage" type="button" disabled>Previous</button>
+    <span id="pageSummary" class="summary"></span>
+    <button id="nextPage" type="button" disabled>Next</button>
+  </div>
+  <div id="poolCards" class="pool-grid"></div>
+  <div class="pool-pagination">
+    <button id="previousPageBottom" type="button" disabled>Previous</button>
+    <span id="pageSummaryBottom" class="summary"></span>
+    <button id="nextPageBottom" type="button" disabled>Next</button>
+  </div>
+
+  <script>
+    (() => {
+      const cardsUrl = {{ url_for('lookup_pools_cards_route')|tojson }};
+      const scanUrl = {{ url_for('lookup_pools_scan_route')|tojson }};
+      const poolPinUrl = {{ url_for('lookup_pools_pin_route')|tojson }};
+      const postPinUrl = {{ url_for('pin_toggle')|tojson }};
+      const poolBaseUrl = {{ url_for('lookup_pool_detail_view', pool_id=0)|tojson }}.replace(/0$/, "");
+      const pinnedRelPaths = new Set({{ pinned_rel_paths|tojson }});
+      const escapeHtml = (value) => String(value ?? "")
+        .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+        .replaceAll("\"", "&quot;").replaceAll("'", "&#39;");
+      const grid = document.getElementById("poolCards");
+      const status = document.getElementById("poolStatus");
+      const scanButton = document.getElementById("scanPools");
+      const filtersForm = document.getElementById("poolFilters");
+      const searchInput = document.getElementById("poolSearch");
+      const categoryInput = document.getElementById("poolCategory");
+      const activeInput = document.getElementById("poolActive");
+      const importedInput = document.getElementById("poolImported");
+      const sortInput = document.getElementById("poolSort");
+      const pageSizeInput = document.getElementById("poolPageSize");
+      const pinnedOnlyInput = document.getElementById("pinnedOnly");
+      const viewControls = {
+        columns: document.getElementById("viewColumns"),
+        fit: document.getElementById("viewPreviewFit"),
+        ratio: document.getElementById("viewPreviewRatio"),
+        density: document.getElementById("viewDensity"),
+        details: document.getElementById("viewShowDetails"),
+        description: document.getElementById("viewShowDescription"),
+      };
+      const previous = [document.getElementById("previousPage"), document.getElementById("previousPageBottom")];
+      const next = [document.getElementById("nextPage"), document.getElementById("nextPageBottom")];
+      const summaries = [document.getElementById("pageSummary"), document.getElementById("pageSummaryBottom")];
+      let pools = [];
+      let page = {{ page|tojson }};
+      let pages = 1;
+      let busy = false;
+      const viewDefaults = { columns: "auto", fit: "contain", ratio: "classic", density: "default", details: true, description: true };
+      const viewStorageKey = "resourceViewer.poolViewOptions";
+      let viewSettings = { ...viewDefaults };
+      let filters = {
+        q: {{ q|tojson }},
+        category: {{ category|tojson }},
+        active: {{ active|tojson }},
+        imported: {{ imported|tojson }},
+        sort: {{ sort_order|tojson }},
+        page_size: {{ page_size|tojson }},
+        pinned_only: {{ pinned_only|tojson }},
+      };
+      const readFilters = () => {
+        filters = {
+          q: searchInput.value.trim(),
+          category: categoryInput.value,
+          active: activeInput.value,
+          imported: importedInput.value,
+          sort: sortInput.value,
+          page_size: Number(pageSizeInput.value) || 60,
+          pinned_only: pinnedOnlyInput.checked,
+        };
+      };
+
+      const updateUrl = (targetPage, push = false) => {
+        const url = new URL(window.location.href);
+        for (const [key, value] of Object.entries({ ...filters, page: targetPage })) {
+          if (value === "" || value === false || value == null) url.searchParams.delete(key);
+          else url.searchParams.set(key, String(value));
+        }
+        if (filters.pinned_only) url.searchParams.set("pinned_only", "1");
+        (push ? window.history.pushState : window.history.replaceState).call(window.history, {}, "", url);
+      };
+
+      const applyViewSettings = () => {
+        grid.classList.remove(
+          "pool-columns-2", "pool-columns-3", "pool-columns-4", "pool-columns-5", "pool-columns-6",
+          "pool-cover", "pool-ratio-square", "pool-ratio-wide",
+          "pool-density-compact", "pool-density-cozy", "pool-hide-details", "pool-hide-description"
+        );
+        if (viewSettings.columns !== "auto") grid.classList.add(`pool-columns-${viewSettings.columns}`);
+        if (viewSettings.fit === "cover") grid.classList.add("pool-cover");
+        if (viewSettings.ratio === "square") grid.classList.add("pool-ratio-square");
+        if (viewSettings.ratio === "wide") grid.classList.add("pool-ratio-wide");
+        if (viewSettings.density === "compact") grid.classList.add("pool-density-compact");
+        if (viewSettings.density === "cozy") grid.classList.add("pool-density-cozy");
+        if (!viewSettings.details) grid.classList.add("pool-hide-details");
+        if (!viewSettings.description) grid.classList.add("pool-hide-description");
+      };
+
+      const saveViewSettings = () => {
+        try { localStorage.setItem(viewStorageKey, JSON.stringify(viewSettings)); } catch (_) {}
+        applyViewSettings();
+      };
+
+      const updatePagination = () => {
+        previous.forEach((button) => { button.disabled = busy || page <= 1; });
+        next.forEach((button) => { button.disabled = busy || page >= pages; });
+        summaries.forEach((label) => { label.textContent = `Page ${page} of ${pages}`; });
+      };
+
+      const setBusy = (value) => {
+        busy = value;
+        scanButton.disabled = value;
+        filtersForm.querySelectorAll("button, input, select").forEach((control) => { control.disabled = value; });
+        updatePagination();
+      };
+
+      const postRelPath = (post) => {
+        if (!post || typeof post !== "object") return "";
+        const state = post.library_state || {};
+        if (state.rel_path) return String(state.rel_path).replaceAll("\\", "/");
+        const file = Array.isArray(state.matching_files) ? state.matching_files[0] : "";
+        return [state.target_dir, file].filter(Boolean).join("/").replaceAll("\\", "/");
+      };
+
+      const poolCardHtml = (pool) => {
+        const thumbnail = pool.thumbnail || {};
+        const relPath = postRelPath(thumbnail);
+        const postPinned = Boolean(relPath && pinnedRelPaths.has(relPath));
+        const thumbMarkup = pool.thumbnail_url
+          ? `<img src="${escapeHtml(pool.thumbnail_url)}" alt="${escapeHtml(pool.name || `Pool #${pool.id}`)}" loading="lazy">`
+          : `<div class="pool-thumb-empty">No imported preview</div>`;
+        const totalLabel = pool.total_posts ? ` / ${escapeHtml(pool.total_posts)}` : "";
+        const description = pool.description
+          ? `<div class="pool-desc">${escapeHtml(pool.description)}</div>`
+          : "";
+        const postPinMarkup = relPath
+          ? `<button class="pool-btn" type="button" data-action="post-pin" data-rel-path="${escapeHtml(relPath)}">${postPinned ? "Unpin first post" : "Pin first post"}</button>`
+          : "";
+        return `<article class="pool-card${pool.pinned ? " pool-pinned" : ""}" data-pool-id="${escapeHtml(pool.id)}">`
+          + `<a class="pool-thumb" href="${poolBaseUrl}${encodeURIComponent(pool.id)}">${thumbMarkup}</a>`
+          + `<div class="pool-card-body">`
+          + `<div class="pool-card-title"><a href="${poolBaseUrl}${encodeURIComponent(pool.id)}">${escapeHtml(pool.name || `Pool #${pool.id}`)}</a>`
+          + (pool.pinned ? `<span class="pool-pin-badge">Pinned</span>` : "")
+          + `</div>`
+          + `<div class="pool-card-meta">${escapeHtml(pool.category || "Pool")} · ${escapeHtml(pool.post_count || 0)} imported${totalLabel}`
+          + (pool.thumbnail_post_id ? ` · first post #${escapeHtml(pool.thumbnail_post_id)}` : "")
+          + `</div>`
+          + description
+          + `<div class="pool-card-actions">`
+          + `<a class="pool-btn primary" href="${poolBaseUrl}${encodeURIComponent(pool.id)}">Open pool</a>`
+          + `<button class="pool-btn" type="button" data-action="pool-pin" data-pool-id="${escapeHtml(pool.id)}">${pool.pinned ? "Unpin pool" : "Pin pool"}</button>`
+          + postPinMarkup
+          + `</div></div></article>`;
+      };
+
+      const renderPools = () => {
+        if (!pools.length) {
+          grid.innerHTML = `<div class="pool-empty">No pools found. Click “Scan imported posts” to build the pool list from your library.</div>`;
+          applyViewSettings();
+          return;
+        }
+        grid.innerHTML = pools.map(poolCardHtml).join("");
+        applyViewSettings();
+      };
+
+      const applyCards = (payload) => {
+        pools = Array.isArray(payload.pools) ? payload.pools : [];
+        page = Number(payload.page) || 1;
+        pages = Math.max(1, Number(payload.pages) || 1);
+        renderPools();
+        updatePagination();
+      };
+
+      const loadCards = async (targetPage) => {
+        page = Math.max(1, targetPage || 1);
+        setBusy(true);
+        status.textContent = "Loading pools…";
+        try {
+          const response = await fetch(cardsUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Accept": "application/json" },
+            body: JSON.stringify({
+              page: String(page),
+              limit: String(filters.page_size),
+              ...filters,
+            }),
+          });
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok || !payload.ok) throw new Error(payload.message || `Request failed (${response.status})`);
+          applyCards(payload);
+          status.textContent = payload.total
+            ? `${payload.total} pool(s)`
+            : "No pools found. Click “Scan imported posts” to build the pool list from your library.";
+          updateUrl(page);
+        } catch (error) {
+          status.textContent = `Could not load pools: ${error.message}`;
+        } finally {
+          setBusy(false);
+        }
+      };
+
+      const scanPools = async () => {
+        setBusy(true);
+        status.textContent = "Scanning imported posts for e621 pool data…";
+        try {
+          const response = await fetch(scanUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Accept": "application/json" },
+            body: JSON.stringify({ page: "1", limit: String(filters.page_size), ...filters }),
+          });
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok || !payload.ok) throw new Error(payload.message || `Scan failed (${response.status})`);
+          applyCards(payload);
+          const scan = payload.scan || {};
+          status.textContent = `Scan complete: ${scan.imported_posts || 0} imported post(s), `
+            + `${scan.pool_links || 0} pool link(s), ${scan.pools || 0} pool(s).`;
+          const url = new URL(window.location.href);
+          url.searchParams.set("page", "1");
+          window.history.replaceState({}, "", url);
+        } catch (error) {
+          status.textContent = `Pool scan failed: ${error.message}`;
+        } finally {
+          setBusy(false);
+        }
+      };
+
+      const togglePoolPin = async (poolId, button) => {
+        button.disabled = true;
+        try {
+          const response = await fetch(poolPinUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Accept": "application/json" },
+            body: JSON.stringify({ pool_id: String(poolId) }),
+          });
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok || !payload.ok) throw new Error(payload.message || `Request failed (${response.status})`);
+          const pool = pools.find((candidate) => String(candidate.id) === String(poolId));
+          if (pool) pool.pinned = Boolean(payload.pinned);
+          await loadCards(page);
+          status.textContent = payload.message || (payload.pinned ? "Pinned pool." : "Unpinned pool.");
+        } catch (error) {
+          status.textContent = `Could not update pool pin: ${error.message}`;
+          button.disabled = false;
+        }
+      };
+
+      const togglePostPin = async (relPath, button) => {
+        button.disabled = true;
+        try {
+          const response = await fetch(postPinUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Accept": "application/json" },
+            body: JSON.stringify({ rel_path: relPath }),
+          });
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok || !payload.ok) throw new Error(payload.message || `Request failed (${response.status})`);
+          if (payload.pinned) pinnedRelPaths.add(relPath);
+          else pinnedRelPaths.delete(relPath);
+          renderPools();
+          status.textContent = payload.message || (payload.pinned ? "Pinned post." : "Unpinned post.");
+        } catch (error) {
+          status.textContent = `Could not update post pin: ${error.message}`;
+          button.disabled = false;
+        }
+      };
+
+      grid.addEventListener("click", (event) => {
+        const poolButton = event.target.closest('[data-action="pool-pin"]');
+        if (poolButton) {
+          togglePoolPin(poolButton.dataset.poolId, poolButton);
+          return;
+        }
+        const postButton = event.target.closest('[data-action="post-pin"]');
+        if (postButton) {
+          togglePostPin(postButton.dataset.relPath, postButton);
+        }
+      });
+
+      scanButton.addEventListener("click", scanPools);
+      filtersForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        readFilters();
+        loadCards(1);
+      });
+      pinnedOnlyInput.addEventListener("change", () => {
+        readFilters();
+        loadCards(1);
+      });
+      try {
+        const savedView = JSON.parse(localStorage.getItem(viewStorageKey) || "{}");
+        if (savedView && typeof savedView === "object") {
+          viewSettings = { ...viewDefaults, ...savedView };
+        }
+      } catch (_) {}
+      viewControls.columns.value = viewSettings.columns;
+      viewControls.fit.value = viewSettings.fit;
+      viewControls.ratio.value = viewSettings.ratio;
+      viewControls.density.value = viewSettings.density;
+      viewControls.details.checked = Boolean(viewSettings.details);
+      viewControls.description.checked = Boolean(viewSettings.description);
+      const syncViewSettings = () => {
+        viewSettings = {
+          columns: viewControls.columns.value,
+          fit: viewControls.fit.value,
+          ratio: viewControls.ratio.value,
+          density: viewControls.density.value,
+          details: viewControls.details.checked,
+          description: viewControls.description.checked,
+        };
+        saveViewSettings();
+      };
+      Object.values(viewControls).forEach((control) => control.addEventListener("change", syncViewSettings));
+      document.getElementById("resetViewBtn").addEventListener("click", () => {
+        viewSettings = { ...viewDefaults };
+        viewControls.columns.value = viewSettings.columns;
+        viewControls.fit.value = viewSettings.fit;
+        viewControls.ratio.value = viewSettings.ratio;
+        viewControls.density.value = viewSettings.density;
+        viewControls.details.checked = viewSettings.details;
+        viewControls.description.checked = viewSettings.description;
+        saveViewSettings();
+      });
+      applyViewSettings();
+      previous.forEach((button) => button.addEventListener("click", () => loadCards(page - 1)));
+      next.forEach((button) => button.addEventListener("click", () => loadCards(page + 1)));
+      loadCards(page);
+    })();
+  </script>
+</body>
+</html>

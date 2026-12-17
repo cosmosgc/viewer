@@ -2,6 +2,9 @@
 
 A local Flask web app for organizing and browsing image/video files stored in a date-based folder structure.
 
+See [DOCS/APP_GUIDE.md](DOCS/APP_GUIDE.md) for the full application guide and
+[DOCS/ISSUES.md](DOCS/ISSUES.md) for known issues.
+
 The app is designed for large media collections and supports:
 - fast scoped browsing by year/month/day
 - search and filtering (image/video)
@@ -71,6 +74,27 @@ This keeps filenames consistent and sortable by capture/import date.
   - EXIF date for images (if Pillow is available)
   - filesystem modified time fallback
 
+8. Media compression
+- Generate smaller video candidates with FFmpeg and compare them side-by-side before accepting.
+- Filter by name, file type, and size; sort by size (largest first by default), date, or name.
+- Tune video codec (H.264/H.265), CRF, encoder speed, and audio bitrate.
+- Video compression defaults to an aggressive H.265/CRF 35 profile with slow encoding and 96 kbps audio; use the review comparison to judge quality before replacing originals.
+- Review mode is on by default; accepting a candidate replaces the original in place.
+- Replaced files are flagged from the persisted compression job manifests, excluded from future compression requests, and can be filtered as already compressed.
+- With review mode off, only successful outputs smaller than the source replace it automatically.
+- JPEG/WebP images use a quality setting; PNG is optimized losslessly. An optional maximum long-edge setting downsizes larger images while preserving aspect ratio, with expected output resolution shown in the file list. GIF and animated-image data are excluded.
+- Batches can process up to 100 selected files, and jobs continue in the background.
+- New e621 imports are automatically queued with these defaults by default. Use
+  **Import Options** (`/compression/options`) to turn this off or view the exact
+  video/image settings. Import compression still uses review-before-replace.
+
+9. e621 pools
+- Browse imported e621 pools as one card per pool, using the first imported post in the pool as the thumbnail.
+- Search by pool name/ID/description and filter by category, active state, import completeness, and pinned state; order by pool ID, name, category, or post counts. The view tools control page size, columns, preview fit/ratio, and card density.
+- **Scan imported posts** reads pool IDs from cached e621 metadata for files already in the library, creates missing pool records, and refreshes the view without network requests.
+- Pin pools to keep them at the top of the pool list and in the **Pinned** view; manage them separately at `/pinned/pools` with search, category/status/import filters, sorting, and pagination. Pin the first imported post directly from its pool card.
+- Pool detail pages list imported and missing posts, allow pinning imported post files, and can import the missing ones.
+
 ## Access Control
 
 The viewer is whitelist-only and default-deny:
@@ -90,11 +114,17 @@ The viewer is whitelist-only and default-deny:
 - `GET /upload`, `POST /upload`: upload UI and upload handler
 - `GET /ingest`, `POST /ingest`: inbox processing UI and handler
 - `GET /pinned`: pinned files view
+- `GET /pinned/pools`: searchable, filterable pinned e621 pools
 - `POST /pin`: toggle pin
 - `POST /delete`: delete a file by relative path
 - `GET /media/<path>`: inline media serving
 - `GET /download/<path>`: download media as attachment
 - `GET /security`: access-control and IP security dashboard
+- `GET /compression`: video and image compression/review
+- `GET /compression/options`: automatic import-compression toggle and defaults
+- `GET /lookup/pools`: imported posts in e621 pools
+- `POST /lookup/pools/scan`: scan imported posts and populate pool records
+- `GET /lookup/pools/<pool_id>`: pool detail and missing-post import
 
 ## Run Locally
 
@@ -115,6 +145,7 @@ pip install flask pillow
 - `RESOURCE_FLUFFLE_USER_AGENT=CosmosGalleryManager/1.0 (by CosmosGalleryManager)`
 - `RESOURCE_FLUFFLE_API_URL=https://api.fluffle.xyz/exact-search-by-file`
 - `RESOURCE_FLUFFLE_RESULT_LIMIT=8`
+- `RESOURCE_FFMPEG_BIN=ffmpeg`
 
 3. Start:
 
@@ -137,4 +168,5 @@ run_resource_viewer.bat
 - The app only manages known media extensions defined in `resource_viewer.py`.
 - `pinned_files.json` stores absolute paths; if files are moved outside the app, stale pin entries are ignored.
 - Reverse image search uses Fluffle. Image queries are converted to PNG, resized to Fluffle's recommended 256px shortest edge, and limited to 4 MiB. Fluffle matches from all platforms are shown, with e621 post metadata and tags as the primary summary when an e621 match exists. Animated images are searched using their first frame; video files are not supported by the reverse-search endpoint.
+- Video compression requires FFmpeg on `PATH` (or `RESOURCE_FFMPEG_BIN`). Review candidates and job manifests are kept under `.compression_review/`, outside the indexed media tree. Compression replaces file contents in place, so no database schema or path migration is needed.
 - If Pillow is not installed, EXIF-based ingest dating is skipped automatically.

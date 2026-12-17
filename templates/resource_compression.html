@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Compress Media</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='compression.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site_nav.css') }}">
+</head>
+<body>
+  <main class="page">
+    <header class="topbar">
+      <div>
+        <h1>Compress Media</h1>
+        <p>Generate smaller versions, compare them, then keep or discard each result.</p>
+      </div>
+    </header>
+    {% from "_site_nav.html" import site_nav with context %}
+    {{ site_nav() }}
+
+    <div class="tabs" role="tablist">
+      <a role="tab" aria-selected="{{ 'true' if tab == 'video' else 'false' }}"
+         class="{{ 'active' if tab == 'video' else '' }}"
+         href="{{ url_for('compression_view', tab='video') }}">Videos</a>
+      <a role="tab" aria-selected="{{ 'true' if tab == 'image' else 'false' }}"
+         class="{{ 'active' if tab == 'image' else '' }}"
+         href="{{ url_for('compression_view', tab='image') }}">Images</a>
+    </div>
+
+    <div class="view-tabs" role="tablist" aria-label="Compression view">
+      <button id="filesTab" class="active" type="button" role="tab" aria-selected="true" aria-controls="filesPanel">Files</button>
+      <button id="processTab" type="button" role="tab" aria-selected="false" aria-controls="processPanel">Process list <span id="processTabCount">{{ jobs|length }}</span></button>
+    </div>
+
+    <section id="filesPanel" class="panel view-panel" role="tabpanel" aria-labelledby="filesTab">
+      <div class="panel-head">
+      <h2>{{ 'Video compression' if tab == 'video' else 'Image compression' }}</h2>
+        <span>{{ total }} files</span>
+      </div>
+      {% if tab == 'video' %}
+      <p class="hint">The defaults now favor smaller files: H.265, CRF 35, slow encoding, and 96 kbps audio. This can reduce quality and H.265 may not play on older devices. WebM uses VP9 and AVI uses H.264 regardless of the codec selector. Review mode lets you compare before replacing; increase CRF for even smaller files, or lower it to preserve more quality.</p>
+      {% else %}
+      <p class="hint">JPEG and WebP use lossy quality settings; PNG uses lossless optimization and may not get smaller. BMP is lossless and may not shrink. GIF compression is not included.</p>
+      {% endif %}
+
+      <form class="filters" method="get">
+        <input type="hidden" name="tab" value="{{ tab }}">
+        <input type="search" name="q" value="{{ q }}" placeholder="Search file names or paths">
+        <select name="ext" aria-label="Filter by file type">
+          <option value="">All file types</option>
+          {% if tab == 'video' %}
+          {% for ext in ['.mp4', '.mov', '.webm', '.mkv', '.avi', '.m4v'] %}
+          <option value="{{ ext }}" {% if extension == ext %}selected{% endif %}>{{ ext.lstrip('.')|upper }}</option>
+          {% endfor %}
+          {% else %}
+          {% for ext in ['.jpg', '.jpeg', '.png', '.webp', '.bmp', '.gif'] %}
+          <option value="{{ ext }}" {% if extension == ext %}selected{% endif %}>{{ ext.lstrip('.')|upper }}</option>
+          {% endfor %}
+          {% endif %}
+        </select>
+        <select name="compression_status" aria-label="Filter by compression status">
+          <option value="all" {% if compression_filter == 'all' %}selected{% endif %}>All files</option>
+          <option value="uncompressed" {% if compression_filter == 'uncompressed' %}selected{% endif %}>Not compressed</option>
+          <option value="compressed" {% if compression_filter == 'compressed' %}selected{% endif %}>Already compressed</option>
+        </select>
+        <label class="size-filter">Min MiB <input type="number" name="min_size" min="0" step="0.1" value="{{ min_size }}" placeholder="Any"></label>
+        <label class="size-filter">Max MiB <input type="number" name="max_size" min="0" step="0.1" value="{{ max_size }}" placeholder="Any"></label>
+        <select name="sort" aria-label="Sort files">
+          <option value="size_desc" {% if sort_order == 'size_desc' %}selected{% endif %}>Largest first</option>
+          <option value="size_asc" {% if sort_order == 'size_asc' %}selected{% endif %}>Smallest first</option>
+          <option value="date_desc" {% if sort_order == 'date_desc' %}selected{% endif %}>Newest first</option>
+          <option value="date_asc" {% if sort_order == 'date_asc' %}selected{% endif %}>Oldest first</option>
+          <option value="name_asc" {% if sort_order == 'name_asc' %}selected{% endif %}>Name A–Z</option>
+          <option value="name_desc" {% if sort_order == 'name_desc' %}selected{% endif %}>Name Z–A</option>
+        </select>
+        <button type="submit">Apply filters</button>
+        {% if q or extension or min_size or max_size or compression_filter != 'all' or sort_order != 'size_desc' %}
+        <a href="{{ url_for('compression_view', tab=tab) }}">Reset</a>
+        {% endif %}
+      </form>
+
+      <div class="options">
+        <label class="review-toggle">
+          <input id="reviewMode" type="checkbox" checked>
+          <span><strong>Review before replacing</strong><small>When unchecked, smaller successful outputs replace originals automatically.</small></span>
+        </label>
+        {% if tab == 'video' %}
+        <label class="setting" for="crf">
+          Video quality (CRF): <output id="crfValue">35</output>
+          <input id="crf" type="range" min="18" max="45" value="35">
+          <small>18 = higher quality/larger · 45 = much lower quality/smaller</small>
+        </label>
+        <label class="setting" for="codec">Video codec
+          <select id="codec">
+            <option value="h264">H.264 — compatible</option>
+            <option value="h265" selected>H.265 — smaller, newer players</option>
+          </select>
+        </label>
+        <label class="setting" for="preset">Encoder speed
+          <select id="preset">
+            <option value="fast">Fast</option>
+            <option value="medium">Balanced</option>
+            <option value="slow" selected>Slow — smaller output</option>
+          </select>
+        </label>
+        <label class="setting" for="audioBitrate">Audio bitrate
+          <select id="audioBitrate">
+            <option value="96k" selected>96 kbps — smaller</option>
+            <option value="128k">128 kbps — balanced</option>
+            <option value="160k">160 kbps</option>
+            <option value="192k">192 kbps — higher quality</option>
+          </select>
+        </label>
+        {% else %}
+        <label class="setting" for="quality">
+          Image quality: <output id="qualityValue">82</output>
+          <input id="quality" type="range" min="40" max="95" value="82">
+          <small>Applies to JPEG/WebP. PNG/BMP remain lossless.</small>
+        </label>
+        <label class="review-toggle resize-toggle">
+          <input id="resizeEnabled" type="checkbox" checked>
+          <span><strong>Limit image resolution</strong><small>Downscale images whose longest edge is above the limit.</small></span>
+        </label>
+        <label class="setting" for="maxDimension">
+          Maximum long edge (pixels)
+          <input id="maxDimension" type="number" min="128" max="20000" step="64" value="2560">
+          <small>Aspect ratio is preserved; smaller images are not enlarged.</small>
+        </label>
+        {% endif %}
+      </div>
+
+      <div class="file-actions">
+        <label><input id="selectPage" type="checkbox"> Select supported files on this page</label>
+        <span id="selectionCount">0 selected</span>
+        <button id="startCompression" type="button" disabled>Generate {{ 'videos' if tab == 'video' else 'images' }}</button>
+      </div>
+
+      <div class="file-list">
+        {% for item in items %}
+        <div class="file-row {{ 'unsupported' if not item.supported else '' }}">
+          <input class="file-check" type="checkbox" value="{{ item.rel_path }}" aria-label="Select {{ item.name }}" {% if not item.supported or item.compression_status or item.already_compressed %}disabled{% endif %}>
+          <div class="file-preview">
+            {% if tab == 'video' %}
+            <video data-lazy-src="{{ url_for('media', rel_path=item.rel_path) }}" controls muted playsinline preload="none" aria-label="Preview {{ item.name }}"></video>
+            {% else %}
+            <img data-lazy-src="{{ url_for('compression_preview_route', rel_path=item.rel_path) }}" loading="lazy" decoding="async" alt="Preview {{ item.name }}">
+            {% endif %}
+          </div>
+          <span class="file-kind">{{ item.extension.lstrip('.')|upper }}</span>
+          <span class="file-name" title="{{ item.rel_path }}"><strong>{{ item.name }}</strong><small>{{ item.rel_path }}</small><small class="media-metadata" {% if tab == 'video' %}data-info-url="{{ url_for('compression_info_route', rel_path=item.rel_path) }}"{% endif %}>{{ item.metadata_text }}</small>{% if tab == 'image' %}<small class="expected-resolution" data-width="{{ item.media_info.get('width', '') }}" data-height="{{ item.media_info.get('height', '') }}"></small>{% endif %}<button class="pin-toggle {{ 'unp' if item.is_pinned else 'pin' }}" type="button" data-rel-path="{{ item.rel_path }}" aria-pressed="{{ 'true' if item.is_pinned else 'false' }}">{{ 'Unpin' if item.is_pinned else 'Pin' }}</button></span>
+          <span class="file-size">{{ "%.1f"|format(item.size_bytes / 1048576) }} MiB</span>
+          {% if item.compression_status %}
+          <span class="queue-badge {{ item.compression_status }}" data-queue-path="{{ item.rel_path }}">
+            {% if item.compression_status == 'ready' %}Review pending
+            {% elif item.compression_status == 'replacing' %}Replacing…
+            {% elif item.compression_status == 'accepting' %}Accepting…
+            {% else %}In queue · {{ item.compression_status|capitalize }}{% endif %}
+          </span>
+          {% elif item.already_compressed %}
+          <span class="compressed-badge">Compressed</span>
+          {% else %}
+          <span class="queue-badge hidden" data-queue-path="{{ item.rel_path }}"></span>
+          {% endif %}
+          {% if not item.supported %}
+          <span class="badge">
+            {% if item.media_info.get('animated') %}
+              Animated {{ item.actual_format }} · {{ item.media_info.get('frames', '?') }} frames — excluded
+            {% else %}
+              GIF not supported
+            {% endif %}
+          </span>
+          {% endif %}
+        </div>
+        {% else %}
+        <div class="empty">No files found for this page.</div>
+        {% endfor %}
+      </div>
+
+      <footer class="pager">
+        <span>Page {{ page }} of {{ pages }}</span>
+        {% if page > 1 %}<a href="{{ url_for('compression_view', tab=tab, q=q, ext=extension, compression_status=compression_filter, min_size=min_size, max_size=max_size, sort=sort_order, page=page-1) }}">Previous</a>{% endif %}
+        {% if page < pages %}<a href="{{ url_for('compression_view', tab=tab, q=q, ext=extension, compression_status=compression_filter, min_size=min_size, max_size=max_size, sort=sort_order, page=page+1) }}">Next</a>{% endif %}
+      </footer>
+    </section>
+
+    <section id="processPanel" class="panel view-panel" role="tabpanel" aria-labelledby="processTab" hidden>
+      <div class="panel-head">
+        <h2>Compression jobs</h2>
+        <span id="jobStatus" aria-live="polite"></span>
+      </div>
+      <div id="jobs" class="jobs"></div>
+    </section>
+  </main>
+  <script>
+    window.compressionPage = {
+      media: {{ tab|tojson }},
+      jobs: {{ jobs|tojson }},
+      generateUrl: {{ url_for('compression_start_route')|tojson }},
+      jobsUrl: {{ url_for('compression_jobs_route')|tojson }},
+      candidateBase: {{ url_for('compression_candidate_route', job_id='JOB', item_id='ITEM')|tojson }},
+      acceptBase: {{ url_for('compression_accept_route', job_id='JOB')|tojson }},
+      rejectBase: {{ url_for('compression_reject_route', job_id='JOB')|tojson }},
+      cancelBase: {{ url_for('compression_cancel_route', job_id='JOB')|tojson }},
+      pinUrl: {{ url_for('pin_toggle')|tojson }},
+      mediaBase: {{ url_for('media', rel_path='PATH')|tojson }}
+    };
+  </script>
+  <script src="{{ url_for('static', filename='compression.js') }}"></script>
+</body>
+</html>
